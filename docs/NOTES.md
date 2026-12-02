@@ -8384,6 +8384,50 @@ before both.
   - R9-5: `check_ties.py --repo .` prints an empty name in "cannot judge:  holds a .git …". It is
     cosmetic, left, and open in docs/TASKS.md; a change to a script now would move what the proof record measures, and mean running CI and the Linux host's whole check again for it.
 
+### The essay's own fault, failed for its length by the fault re-proof (R11)
+
+2026-12-02. The full fault re-proof at `d0431ad`, which proves every fault in turn and writes
+`results/check-proofs.json`, judged `writeup-template-not-rendered` (step `writeup-check`)
+"WRONG REASON: the step exited 2" ([R11-1](REVIEW.md#the-fault-re-proof-at-d0431ad-r11)). The
+baseline passed, "WRITEUP.md is current: 365 tokens, 4,060 words". With the fault applied the
+step ended "render_writeup: the essay runs to 4,062 words, outside its 2,500 to 4,060". The fault
+expects exit 1 and "WRITEUP.md differs from a fresh render".
+
+- **The cause.** The fault's mutation, `reword_the_writeup_template` in `scripts/prove_checks.py`,
+  added ", by hand" to the template's sentence on the round trip in "Targets that held". The essay
+  stands at its upper bound of 4,060 words, so the two words took the fresh render past it, and
+  the renderer refused the length, exit 2, before it compared the page with that render. Of the
+  two entries above that name the fault, "The essay's figures" has it BASELINE FAILED until the
+  page was rendered, and "The essay's render, derived rather than asserted" has it not proven
+  again at its commit; the committed record does not hold it. The function's docstring still
+  said its baseline does not pass.
+- **The change.** The mutation now puts "this store" in place of "the store" in the same
+  sentence, one word for one, so the essay keeps its word count under both rules the renderer
+  counts by, `WORD` and `WORD_UTF8_WC`. It keeps "gives every message back bit-exact", which a
+  claim of `docs/writeup/figures.json` holds the sentence to, and adds no token, figure, number
+  word or judging word. The docstring says why the reword adds no word. The fault's expected exit
+  and string are as they were; the bound, the renderer and the page are untouched.
+- **Shown by hand.** In a clone under `build/` at `d0431ad`, `prove_checks.py --only
+  writeup-template-not-rendered` gave "baseline True, exit 2, WRONG REASON: the step exited 2",
+  as the re-proof did. In another at `445a3e3` it gave "baseline True, exit 1, PROVEN"; the
+  fault's step log holds "WRITEUP.md differs from a fresh render: it is stale or was edited by
+  hand. Render it again." and no length refusal. The reworded template, rendered with every rule
+  of the renderer applied, gave 365 tokens and 4,060 words, and macOS's `wc -w` counted the page
+  at 4,060 in the C locale and in a UTF-8 locale, before the reword and after it.
+- **What the record keeps.** The record's source commit, the last commit of the code outside
+  `scripts/prove_checks.py`, `faults/` and the Markdown, stays `af6eddf`. A fault's fingerprint
+  holds the code of its mutation and the committed content of every file its patch or mutation
+  edits. So `writeup-template-not-rendered`'s moves, and its recorded proof is owed to the
+  prover's pass at the record's commit. So do the fingerprints of the six faults whose patches
+  edit `scripts/prove_checks.py` itself: `prover-key-names-only`, `prover-key-judging-left-out`,
+  `prover-key-gate-left-out`, `prover-mutation-changes-nothing`,
+  `prover-mutation-matches-nothing` and `prover-git-variables-kept`. Any commit to that file
+  moves those six, and their recorded proofs are owed the same way. No other fingerprint moved.
+- **The other faults on the essay.** I read every listed fault's patch paths and the files its
+  mutation names. No other mutation or patch edits the template, `figures.json` or `WRITEUP.md`,
+  and no other fault is judged on `writeup-check`, so no other fault can meet the length gate
+  first in this way.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
