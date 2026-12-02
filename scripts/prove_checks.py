@@ -322,11 +322,13 @@ def hand_edit_pitch_figure():
 
 
 def reword_the_writeup_template():
-    """The essay's template reworded and WRITEUP.md not rendered again. The page is rendered
-    once every results file it reads is committed; until then writeup-check is not judged, so
-    this fault's baseline does not pass and the prover records it as such."""
-    edit_text("docs/writeup/WRITEUP.template.md", "gives every message back bit-exact",
-              "gives every message back bit-exact, by hand")
+    """The essay's template reworded and WRITEUP.md not rendered again: one word of a sentence
+    put in place of another, "this store" for "the store", so the essay keeps its word count
+    under either rule the renderer counts by. The essay stands at its upper bound, so a reword
+    that added a word would be refused for its length before the page is compared with a fresh
+    render; this one keeps the words a claim of the figure list holds the sentence to."""
+    edit_text("docs/writeup/WRITEUP.template.md", "the store gives every message back bit-exact",
+              "this store gives every message back bit-exact")
 
 
 def move_a_committed_footer_flip():
