@@ -8416,8 +8416,12 @@ expects exit 1 and "WRITEUP.md differs from a fresh render".
   at 4,060 in the C locale and in a UTF-8 locale, before the reword and after it.
 - **What the record keeps.** The record's source commit, the last commit of the code outside
   `scripts/prove_checks.py`, `faults/` and the Markdown, stays `af6eddf`. A fault's fingerprint
-  holds the code of its mutation and the committed content of every file its patch or mutation
-  edits. So `writeup-template-not-rendered`'s moves, and its recorded proof is owed to the
+  holds the code of its mutation, the committed content of every file its patch edits, and the
+  committed content of each file its mutation's code names by its whole path; a mutation that
+  finds its file by a pattern holds no file's content. (Corrected 2026-12-02 after an outside
+  read, [R12-1](REVIEW.md#the-outside-read-of-the-r11-fix-r12): this sentence said the
+  fingerprint holds every file a patch or mutation edits.) So `writeup-template-not-rendered`'s
+  moves, and its recorded proof is owed to the
   prover's pass at the record's commit. So do the fingerprints of the six faults whose patches
   edit `scripts/prove_checks.py` itself: `prover-key-names-only`, `prover-key-judging-left-out`,
   `prover-key-gate-left-out`, `prover-mutation-changes-nothing`,
@@ -8427,6 +8431,19 @@ expects exit 1 and "WRITEUP.md differs from a fresh render".
   mutation names. No other mutation or patch edits the template, `figures.json` or `WRITEUP.md`,
   and no other fault is judged on `writeup-check`, so no other fault can meet the length gate
   first in this way.
+- **The outside read of the fix ([R12](REVIEW.md#the-outside-read-of-the-r11-fix-r12)).** It
+  passed both commits: of 22 claims checked, 21 held, with two notes and nothing to block or fix.
+  - R12-1: the sentence on what a fingerprint holds was too broad for a mutation, and is
+    corrected above. Of the 50 faults listed with a mutation, 18 hold no committed file in their
+    fingerprint, among them `g2-committed-plan-moved` and `results-no-load-lines`, which find
+    their file by a pattern. The same wording stands in `fingerprint`'s docstring in
+    `scripts/prove_checks.py` and in docs/TASKS.md's item on a fault proof's key. I left the
+    docstring: every fault's fingerprint holds it, so changing it would move all 717 and void
+    every recorded proof.
+  - R12-2: earlier entries say a fault's proof is "owed to the full re-proof", and that phrase
+    was used to put such faults first in the order a proof run takes them; this entry says "owed
+    to the prover's pass at the record's commit". I left the wording, as the phrase only sets
+    the order in which faults are proven, and the next pass is given its order by a list.
 
 ## Process notes
 
