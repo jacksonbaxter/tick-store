@@ -267,6 +267,24 @@ told from a number or a word, so such an id is held through its row only; and th
 hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`,
 `scripts/gate_results.py` and `scripts/diag_summary.py`, which do not resolve through the map.
 
+The fault proof record, `results/check-proofs.json`, is kept by the content of what it proves,
+not by a commit's id. `scripts/prove_checks.py` writes it in the schema
+`tick-store-check-proofs-2` with `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
+mode, blob id and path of every file of HEAD's tree outside its `NOT_CODE` (the record itself,
+`results/coverage.json`, every `*.md` file, `faults/` and the prover), read from the tree with
+git's own pathspecs, the paths `git rev-list -1 HEAD -- . <NOT_CODE>` looks at. No commit id,
+date or name enters it, so two commits with the same tree have the same key. The prover keeps a
+stored record only if it is of that schema and its key is the one computed now; a record of the
+old schema, with no key or with another key counts for nothing. `source_commit` stays in the
+record, the last commit that changed a keyed file, for its reader: the README's proofs paragraph
+prints it. `check-ties` holds the record the same only if its key equals the one the prover's
+own function computes from HEAD's tree and no keyed path differs from HEAD or is new; otherwise
+it differs, with a line that says which. Its `source_commit` must still resolve, as every commit
+a results file names, but no longer decides. What the key is blind to is what the commit was
+blind to: the five excluded classes; each fault's fingerprint holds what of them made its
+verdict. `prove_checks.py --key` prints the key and the source commit, and `--fingerprints` each
+listed fault's fingerprint as the prover, run as a program, holds it; neither proves anything.
+
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
 `prove_checks.py` before it clones anything, and `check_ties.py`, `check_hygiene.py`,
 `render_results.py` and `render_writeup.py`, which no results file is tied to but the proof record, whose kind takes the whole tree and which is measured again at the final head, first

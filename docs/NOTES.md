@@ -8584,6 +8584,97 @@ to git now resolves it through `scripts/commit_ids.py` first.
   commits, gives the same verdicts, line for line. No results file or measured source changed,
   and the generated pages only in their count of listed faults.
 
+### The proof record kept by its content (R14)
+
+2026-12-08. `scripts/prove_checks.py` kept `results/check-proofs.json` by a commit's id, so the
+rewrite of the history, which changed every id and no file, voided every proof it had made. It
+now keeps the record by a key of the content it proves
+([R14-1 to R14-4](REVIEW.md#the-proof-records-key-r14)).
+
+- **What the key was.** `source_commit()`, the first 12 digits of `git rev-list -1 HEAD -- .
+  <NOT_CODE>`: the last commit that changed anything but the record itself,
+  `results/coverage.json`, a `*.md` file, `faults/` and the prover. A stored record counted only
+  where its `source_commit` equalled that id, and `check-ties` held it the same while nothing
+  outside `NOT_CODE` changed since that commit.
+- **The record it orphaned.** The full re-proof that began at `d0431ad` finished on 4 December
+  2026 with a record of 716 runs, 361,072 s of runs, 100 hours: 714 PROVEN, `control-comment-only`
+  UNDETECTED, and `writeup-template-not-rendered` "WRONG REASON: the step exited 2", whose
+  mutation was since corrected (the entry of 2 December above, R11). Its source commit is
+  `af6eddf`. The rewrite gave that commit's tree the id `ff4d738`, which is what the prover
+  computes at `7880c813e`, so the record counted for nothing
+  and all 716 runs would have been made again for a change of name alone. That record is of the
+  tree before this fix, which changes code the key holds, and is not published:
+  `results/check-proofs.json` still holds the 101 runs at `5a810a2`.
+- **What the key is now.** `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
+  mode, blob id and path of every file of HEAD's tree outside `NOT_CODE`, read from the tree, not
+  the index or the work tree, with git's own pathspecs (the raw diff of the empty tree against
+  HEAD under `. <NOT_CODE>`), so its paths are those the commit key looked at. No commit id,
+  date or name enters it: two commits with the same tree have the same key. The record's schema
+  is `tick-store-check-proofs-2`; a record of the old schema, with no key or with another key
+  counts for nothing, and every fault is proven again. `source_commit` stays in the record, as
+  before, for its reader: the README's proofs paragraph prints it. The lines that name the key
+  give its first 12 hex digits and the source commit.
+- **What it is blind to.** What the commit key was blind to: the five excluded classes. Each
+  fault's fingerprint holds what of them made its verdict: its fields and patch, the code of its
+  mutation and of the prover's verdict path, the committed content of each file its patch edits
+  and of each file its mutation's code names by its whole path. A mutation that finds its file
+  by a pattern holds no file's content.
+- **`check-ties`.** The record is the same only if it is of the prover's schema, its
+  `content_key` equals the key the prover's own function computes from HEAD's tree, and no keyed
+  path differs from HEAD or is new, as the old comparison against the work tree saw them. It
+  differs otherwise, with a line that says which: the old schema, no key, another key, or the
+  uncommitted paths. Its `source_commit` must still resolve, in HEAD's history or through the
+  map, and decides nothing.
+- **Reading the key and the fingerprints.** `prove_checks.py --key` prints `sha256:<64 hex
+  digits> <12 hex digits>`, the key and the source commit; `--fingerprints` prints one JSON
+  object of each listed fault's id to the fingerprint the prover, run as a program, holds its
+  stored entry to. Neither proves anything or needs a clean tree. A runner that imports the
+  script gets other fingerprints, as a fingerprint holds module values, `__name__` among them: at
+  `6af766a`, 737 of 737 differ.
+- **Review R12-1, the rest.** `fingerprint`'s docstring and docs/TASKS.md's item on a fault
+  proof's key now say what a fingerprint holds as exactly as the entry above. I had left the
+  docstring as changing it moves every fingerprint; this repair changes `main`, which every
+  fingerprint holds, so all 729 faults listed at `ceaaadd` have another fingerprint at `6af766a`
+  anyway.
+- **Faults.** Eight faults show the new rules failing their tests, all on `py-scripts`:
+  `prover-record-other-key-kept`, `prover-key-paths-only`, `prover-key-mode-left-out`,
+  `prover-key-holds-commit`, `prover-key-exclusion-dropped`, `prover-key-exclusion-added`,
+  `ties-proofs-kept-by-commit` and `ties-proofs-old-schema-passes`. Every patch under `faults/`
+  applies at each commit of this pass, none was made again, and every mutation still changes the
+  tree. Shown by hand at `6af766a`, in three clones under `build/` through `prove_checks.py
+  --only`, each of the eight gave "baseline True, exit 1, PROVEN", and `control-comment-only`
+  UNDETECTED. So were the six faults whose patches edit `scripts/prove_checks.py`,
+  `prover-key-names-only`, `prover-key-judging-left-out`, `prover-key-gate-left-out`,
+  `prover-mutation-changes-nothing`, `prover-mutation-matches-nothing` and
+  `prover-git-variables-kept`, and `prover-patch-stale`, `ties-commit-unresolved` and
+  `ties-symlink-passes`, whose code this pass moved: each PROVEN. The record itself is not
+  written here.
+- **Shown end to end.** In a clone under `build/` at `6af766a`, `prove_checks.py --only
+  control-comment-only` wrote a record of schema `tick-store-check-proofs-2`, key
+  `sha256:fc93affda367…`, source commit `591dca1`. With that record committed in the clone,
+  and the README rendered from it,
+  `ties-measured-code-changed` was PROVEN on `check-ties`, and a second run gave both "already"
+  at content key `fc93affda367`. So did a run after a commit to a `*.md` file, and a run at a
+  commit made with `git commit-tree` with the same tree and another id, checked out detached. A
+  commit of one character in a comment of `scripts/check_results.py` gave the key `e99ad06bcd5c`,
+  and both faults ran again: the control UNDETECTED, and the `check-ties` fault BASELINE FAILED,
+  as the record committed in the clone is of the earlier key, "another key".
+- **Pages rendered again.** The eight faults raise the count of listed faults README.md and
+  WRITEUP.md print from 728 to 736, and the README's count of faults with no run in the record
+  from 629 to 637. `render_results.py` and `render_writeup.py` wrote both pages, and nothing else
+  on them moved (`6af766a`).
+- **Commits that fail a check, this pass.** At `2e4b974`, which lists the new faults, README.md
+  and WRITEUP.md still count 728, so `render-check` and `writeup-check` fail, and `py-scripts`
+  with seven failures in six tests, until `6af766a` renders them. At `286f963` and `591dca1`
+  `py-scripts`, and at `591dca1` `render-check` and `writeup-check`, pass. `check-ties` fails
+  at each, on the proof record alone. Every patch under `faults/` applies at each commit of
+  this pass, and `check_hygiene.py` passes at each.
+- **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
+  commit, 0 no kind, 0 refused, 0 unjudged": the one that differs is `results/check-proofs.json`,
+  "a record of the old schema tick-store-check-proofs-1, kept by the id of the commit it names".
+  The whole proof is made again at the head that holds this fix, and that record is the one
+  published.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
