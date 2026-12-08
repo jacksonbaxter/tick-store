@@ -302,14 +302,15 @@ earlier tip's, CI's repo jobs failed `py-scripts`, `check-ties`, `render-check` 
 where those baselines fail. The prover runs a fault's step unfaulted first and says BASELINE
 FAILED when that fails (`prove` in `scripts/prove_checks.py`); at that commit that is the case
 for a fault judged on one of those four steps, and a fault judged on a step that passed there is
-proven there as anywhere. A verdict already stored under the key, PROVEN or a control's
-UNDETECTED with the fault's own fingerprint, is not run again unless `--force` is given, so the
-record read alone would not show those four baselines failing. The steps that read the history,
-`check-ties`, `render-check` and `writeup-check`, and `check-ties`' rule that the record's key
-is HEAD's (`key_problems` in `scripts/check_ties.py`) run in the same `scripts/check.sh`, whose
-`ALL_STEPS` lists all three, so a passing run of it at a commit shows the baselines there and
-the record kept there together; the record read alone does not show the baselines. I chose to
-keep the history out of the key, because a key that holds commit ids is what a rewrite voids.
+put through the proof there as anywhere, its baseline passing. A verdict already stored under
+the key, PROVEN or a control's UNDETECTED with the fault's own fingerprint, is not run again
+unless `--force` is given, so the record read alone would not show those four baselines failing.
+The steps that read the history, `check-ties`, `render-check` and `writeup-check`, and
+`check-ties`' rule that the record's key is HEAD's (`key_problems` in `scripts/check_ties.py`)
+run in the same `scripts/check.sh`, whose `ALL_STEPS` lists all three, so a passing run of it at
+a commit shows the baselines there and the record kept there together; the record read alone
+does not show the baselines. I chose to keep the history out of the key, because a key that
+holds commit ids is what a rewrite voids.
 The five excluded classes are outside the key, and each fault's fingerprint holds its fields and
 patch, the code of its mutation and of the prover's verdict path, the committed content of each
 file its patch edits, and of each tracked file whose whole path stands as a string literal with

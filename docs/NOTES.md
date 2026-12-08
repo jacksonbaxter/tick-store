@@ -8624,9 +8624,10 @@ now keeps the record by a key of the content it proves
   commit where those steps' baselines fail. The prover runs a fault's step unfaulted first and
   says BASELINE FAILED when that fails (`prove` in `scripts/prove_checks.py`); at that commit
   that is the case for a fault judged on one of those four steps, and a fault judged on a step
-  that passed there is proven there as anywhere. A verdict already stored under the key, PROVEN
-  or a control's UNDETECTED with the fault's own fingerprint, is not run again unless `--force`
-  is given, so the record read alone would not show those four baselines failing. The steps that
+  that passed there is put through the proof there as anywhere, its baseline passing. A verdict
+  already stored under the key, PROVEN or a control's UNDETECTED with the fault's own
+  fingerprint, is not run again unless `--force` is given, so the record read alone would not
+  show those four baselines failing. The steps that
   read the history, `check-ties`, `render-check` and `writeup-check`, and the record's own rule,
   `check-ties` holding the record's content key to HEAD's (`key_problems` in
   `scripts/check_ties.py`), run in the same `scripts/check.sh`, whose `ALL_STEPS` lists all
@@ -8768,16 +8769,22 @@ more to fix and five notes ([R15-1 to R15-8](REVIEW.md#the-outside-read-of-the-c
   id of the letters a to f alone; a run of more than 40 hex characters; and an id in a tracked
   file's name, as it reads the files' text, not their names. Those are held by their rows only.
   I did not widen the scan; `check_ties.py`'s docstring and docs/checks.md say the same.
-- **Faults shown by hand.** In clones under `build/`, through `prove_checks.py --only`:
-  `render-fuzz-entry-bypassed` and `writeup-commit-unresolved` gave "baseline True, exit 1,
-  PROVEN" at `8e39116` in a clone that also holds the earlier commits, under a local branch
-  fetched into that clone alone, where `control-comment-only` gave UNDETECTED; and PROVEN again
-  at `c61f144`, whose content key, `339f40be47c7`, is this head's, in a clone of this history
-  alone. The six faults of the survey above gave PROVEN at `6af766a` in a clone that holds the
-  earlier commits, the control UNDETECTED. Each of the other eleven new faults of this entry was
-  applied by hand to the tree before its commit and found by the test its expected string names;
-  the prover's own run of them waits for the full re-proof. The record itself is not written
-  here.
+- **Faults shown by hand.** In clones under `build/`, through `prove_checks.py --only`, the
+  prover itself has run these so far, each giving "baseline True, exit 1, PROVEN":
+  `render-fuzz-entry-bypassed` and `writeup-commit-unresolved` at `8e39116`, in a clone that also
+  holds the earlier commits, under a local branch fetched into that clone alone, with
+  `control-comment-only` UNDETECTED, and again at `c61f144`, in a clone of this history alone;
+  the six faults of the survey above at `6af766a`, in a clone that holds the earlier commits,
+  the control UNDETECTED; `ids-row-over-history-resolved` at `c61f144`, in a clone of this
+  history alone; and `ties-row-over-history-unheld`, `ties-pinned-commit-not-held` and
+  `ties-pinned-name-not-held` at `0537a02`, in two clones of this history alone, the control
+  UNDETECTED in each. `c61f144` and `0537a02` have the content key `339f40be47c7`, which
+  `39f0563` changed. Each of the other new faults of this entry, `ties-name-kinds-drop-bench-diag`,
+  `ties-shallow-refusal-unjudged`, `writeup-resolver-error-passes`,
+  `render-entry-shallow-reason-hidden`, `ids-ref-name-said-absent`, `ties-missing-map-unnamed`
+  and `writeup-wait-reason-hidden`, was applied by hand to the tree before its commit and found
+  by the test its expected string names. The record that the full re-proof writes holds the
+  prover's own run of every listed fault; no by-hand run is part of that record.
 - **Commits that fail a check (R15-7).** "Commits that fail a check, this pass" in "Commit ids
   written before the rewrite (R13)" leaves out that `check-ties` fails at every commit of that
   pass, `8301cef` refusing 31 files as at `7880c813e` and `85071f3` to `ceaaadd` on
@@ -8826,10 +8833,11 @@ code; it found one more thing to fix and six notes, and 25 of the 25 claims it c
   `ties-proofs-key-error-unrefused` and `ties-proofs-commit-decides` (`3f34a88`). The first is a
   patch whose change touches no line the three patches that hold that line as context edit.
   The pages count 751 listed faults and 652 with no run in the record (`c61f144`). Through
-  `prove_checks.py --only`, in a clone of this history alone under `build/`, the first two gave
-  "baseline True, exit 1, PROVEN" at `c61f144`; the other two were applied by hand to the tree
-  before their commit and found by the test their expected string names, and the prover's own
-  run of them waits for the full re-proof. The record itself is not written here.
+  `prove_checks.py --only`, in clones of this history alone under `build/`, the prover itself
+  has run all four so far, each giving "baseline True, exit 1, PROVEN": the first three at
+  `c61f144`, and `ties-proofs-commit-decides` at `0537a02`, the control UNDETECTED in that call;
+  both commits have the content key `339f40be47c7`. The record that the full re-proof writes
+  holds the prover's own run of every listed fault; no by-hand run is part of that record.
 - **What a fingerprint holds (R16-5).** The prover's docstrings, docs/TASKS.md, the entry of
   R14 and R14-3 now say what `code_of` takes: a tracked file's whole path as a string literal
   with no space in the mutation's code or a function of the prover it reaches. The map, which
@@ -8845,12 +8853,12 @@ code; it found one more thing to fix and six notes, and 25 of the 25 claims it c
 2026-12-08. A third outside reader read these fixes, `cda4ee6` to `18d3ac5`, and blocked on one
 sentence: the entry of R14 and docs/checks.md said that the prover, asked to prove a fault at
 `7880c813e`, says BASELINE FAILED. That sentence was mine, and false in general: a fault judged
-on a step that passed there, as 130 of the 717 listed there are, is proven there as anywhere.
-Both now say what `prove` and the published run show. The strict scan's limits are now exact in
-`check_ties.py`, docs/checks.md, the entry of R15 and R15-5: an id glued to a digit or to a
-letter a to f is held, as part of a longer hex word, and a run of more than 40 hex characters is
-not (`39f0563`). The rest are notes; 21 of the 22 claims it checked held
-([R17-1 to R17-6](REVIEW.md#the-outside-read-of-the-fixes-of-r15-and-r16-r17)).
+on a step that passed there, as 130 of the 717 listed there are, is put through the proof there
+as anywhere, its baseline passing. Both now say what `prove` and the published run show. The
+strict scan's limits are now exact in `check_ties.py`, docs/checks.md, the entry of R15 and
+R15-5: an id glued to a digit or to a letter a to f is held, as part of a longer hex word, and a
+run of more than 40 hex characters is not (`39f0563`). The rest are notes; 21 of the 22 claims
+it checked held ([R17-1 to R17-6](REVIEW.md#the-outside-read-of-the-fixes-of-r15-and-r16-r17)).
 
 ## Process notes
 
