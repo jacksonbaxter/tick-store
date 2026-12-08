@@ -10,12 +10,14 @@ every check has a fault, and every patch in faults/ is used.
 
 import dataclasses
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # Git exports GIT_DIR and its kin to hooks and to `git rebase --exec`. Inherited, they would
@@ -278,6 +280,244 @@ class EveryFaultApplies(unittest.TestCase):
         for fault in prove.FAULTS:
             with self.subTest(fault=fault.id):
                 self.assertTrue(prove.patch_of(fault) or fault.mutate or fault.fault_arguments)
+
+
+def scratch_git(root, *arguments):
+    """git in a scratch repository of a test, with a scratch name and no address."""
+    return subprocess.run(["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=",
+                           "-c", "commit.gpgsign=false", *arguments],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def scratch_write(root, name, text):
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_text(text, encoding="utf-8")
+
+
+# The five classes the content key leaves out, written out here, apart from the script's
+# NOT_CODE, so a class dropped from it or a keyed one added to it fails a test.
+EXCLUDED = (":(exclude)results/check-proofs.json", ":(exclude)results/coverage.json",
+            ":(exclude)*.md", ":(exclude)faults", ":(exclude)scripts/prove_checks.py")
+# A file of each excluded class, and of each class of keyed file; and paths that only resemble
+# an exclusion, which are keyed.
+EXCLUDED_FILES = ("docs/deep/notes.md", "README.md", "faults/a-fault.patch",
+                  "scripts/prove_checks.py", "results/check-proofs.json",
+                  "results/coverage.json")
+KEYED_FILES = ("src/a.cpp", "include/a.hpp", "CMakeLists.txt", "scripts/check_x.py",
+               "tests/scripts/test_x.py", "results/bench/x.json", ".github/workflows/ci.yml")
+RESEMBLING = ("xfaults/a", "results/coverage.json.bak", "notes.md.txt")
+
+
+class ContentKey(unittest.TestCase):
+    """The record is kept by a key of the checked content, read from HEAD's tree: it moves
+    with every keyed file's content, mode and path, and with nothing else, a commit's id above
+    all, which a history rewrite changed for every commit while no file changed."""
+
+    def setUp(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, self.root)
+        scratch_git(self.root, "init", "-q")
+        scratch_git(self.root, "config", "gc.auto", "0")
+        for name in (*EXCLUDED_FILES, *KEYED_FILES):
+            scratch_write(self.root, name, f"{name}\n")
+        self.commit("the tree")
+        original = prove.OUTPUT
+        self.addCleanup(setattr, prove, "OUTPUT", original)
+        prove.OUTPUT = self.root / "results" / "check-proofs.json"
+
+    def commit(self, message):
+        scratch_git(self.root, "add", "-A")
+        scratch_git(self.root, "commit", "-q", "--allow-empty", "-m", message)
+        return scratch_git(self.root, "rev-parse", "HEAD")
+
+    def key(self, commit="HEAD"):
+        return prove.content_key(self.root, commit)
+
+    def test_the_key_is_sha256_in_hex(self):
+        self.assertRegex(self.key(), r"\Asha256:[0-9a-f]{64}\Z")
+
+    def test_a_keyed_files_content_changes_the_key(self):
+        for name in KEYED_FILES:
+            with self.subTest(name=name):
+                before = self.key()
+                scratch_write(self.root, name, "changed\n")
+                self.commit(f"change {name}")
+                self.assertNotEqual(self.key(), before)
+
+    def test_a_keyed_files_mode_changes_the_key(self):
+        before = self.key()
+        scratch_git(self.root, "update-index", "--chmod=+x", "scripts/check_x.py")
+        scratch_git(self.root, "commit", "-q", "-m", "executable")
+        self.assertEqual(scratch_git(self.root, "diff", "--stat", "HEAD^", "HEAD",
+                                     "--", "scripts/check_x.py").count("|"), 1)
+        self.assertNotEqual(self.key(), before)
+
+    def test_a_renamed_keyed_file_changes_the_key(self):
+        before = self.key()
+        scratch_git(self.root, "mv", "src/a.cpp", "src/b.cpp")
+        self.commit("renamed")
+        self.assertNotEqual(self.key(), before)
+
+    def test_an_added_or_removed_keyed_file_changes_the_key(self):
+        before = self.key()
+        scratch_write(self.root, "src/new.cpp", "new\n")
+        self.commit("added")
+        added = self.key()
+        self.assertNotEqual(added, before)
+        scratch_git(self.root, "rm", "-q", "src/a.cpp")
+        self.commit("removed")
+        self.assertNotIn(self.key(), (before, added))
+
+    def test_a_change_in_each_excluded_class_leaves_the_key(self):
+        before = self.key()
+        for name in EXCLUDED_FILES:
+            with self.subTest(name=name):
+                scratch_write(self.root, name, "changed\n")
+                self.commit(f"change {name}")
+                self.assertEqual(self.key(), before)
+        scratch_write(self.root, "faults/another.patch", "new\n")
+        scratch_write(self.root, "src/deep/more.md", "new\n")
+        self.commit("excluded files added")
+        self.assertEqual(self.key(), before)
+
+    def test_a_path_that_only_resembles_an_exclusion_is_keyed(self):
+        for name in RESEMBLING:
+            with self.subTest(name=name):
+                before = self.key()
+                scratch_write(self.root, name, "new\n")
+                self.commit(f"add {name}")
+                self.assertNotEqual(self.key(), before)
+                paths = [path.decode() for _, _, path in prove.keyed_files(self.root)]
+                self.assertIn(name, paths)
+
+    def test_the_key_is_read_from_the_tree_not_the_index_or_the_work_tree(self):
+        before = self.key()
+        scratch_write(self.root, "src/a.cpp", "staged\n")
+        scratch_git(self.root, "add", "src/a.cpp")
+        scratch_write(self.root, "include/a.hpp", "not staged\n")
+        scratch_write(self.root, "src/untracked.cpp", "new\n")
+        self.assertEqual(self.key(), before)
+
+    def test_two_commits_of_one_tree_have_one_key_and_keep_one_record(self):
+        first = scratch_git(self.root, "rev-parse", "HEAD")
+        other = scratch_git(self.root, "commit-tree", "HEAD^{tree}", "-m",
+                            "the same tree under another id")
+        self.assertNotEqual(first, other)
+        self.assertEqual(self.key(other), self.key(first))
+        entry = {"fault_id": FAULT.id, "fingerprint": "f" * 12, "verdict": "PROVEN"}
+        with unittest.mock.patch.object(prove, "FAULTS", (FAULT,)):
+            prove.write_results(self.key(first), first[:12], "a compiler", {FAULT.id: entry})
+        scratch_git(self.root, "checkout", "-q", "--detach", other)
+        self.assertEqual(scratch_git(self.root, "rev-parse", "HEAD"), other)
+        self.assertEqual(prove.load_results(self.key()), {FAULT.id: entry})
+
+    def record(self, **fields):
+        document = {"schema": prove.SCHEMA, "content_key": self.key(),
+                    "source_commit": scratch_git(self.root, "rev-parse", "HEAD")[:12],
+                    "faults": [{"fault_id": FAULT.id, "verdict": "PROVEN"}]}
+        document.update(fields)
+        prove.OUTPUT.write_text(json.dumps({key: value for key, value in document.items()
+                                            if value is not None}))
+
+    def test_a_record_of_this_key_and_schema_is_kept(self):
+        self.record()
+        self.assertEqual(list(prove.load_results(self.key())), [FAULT.id])
+
+    def test_a_record_of_another_key_is_dropped(self):
+        self.record(content_key="sha256:" + "0" * 64)
+        self.assertEqual(prove.load_results(self.key()), {})
+
+    def test_a_record_with_no_key_is_dropped(self):
+        self.record(content_key=None)
+        self.assertEqual(prove.load_results(self.key()), {})
+
+    def test_a_record_of_the_old_schema_is_dropped(self):
+        # The record as the prover wrote it before the key: kept by its source commit.
+        self.record(schema="tick-store-check-proofs-1", content_key=None)
+        self.assertEqual(prove.load_results(self.key()), {})
+        self.record(schema="tick-store-check-proofs-1")
+        self.assertEqual(prove.load_results(self.key()), {})
+
+
+@unittest.skipIf(EXPORTED, "an exported tree has no HEAD to read the key's paths from")
+class ContentKeyOfTheRealTree(unittest.TestCase):
+    def test_the_keyed_paths_are_those_git_lists_outside_the_five_classes(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, root)
+        tree = root / "tree"
+        subprocess.run(["git", "clone", "--quiet", "--shared", str(REPO_ROOT), str(tree)],
+                       check=True)
+        listed = subprocess.run(["git", "-C", str(tree), "ls-files", "-z", "--", ".",
+                                 *EXCLUDED], capture_output=True, check=True).stdout
+        paths = [path for _, _, path in prove.keyed_files(tree)]
+        self.assertEqual(paths, [path for path in listed.split(b"\0") if path])
+        self.assertEqual(prove.content_key(tree), prove.content_key(REPO_ROOT))
+
+
+@unittest.skipIf(EXPORTED, "an exported tree has no HEAD to key")
+class ReadOnlyOptions(unittest.TestCase):
+    """--key and --fingerprints give what the prover, run as a program, keeps a record by: a
+    record written from their output is kept by its own run, which proves nothing again."""
+
+    def setUp(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, self.root)
+        scratch_git(self.root, "init", "-q")
+        scratch_git(self.root, "config", "gc.auto", "0")
+        self.script = self.root / "scripts" / "prove_checks.py"
+        scratch_write(self.root, "scripts/prove_checks.py",
+                      (REPO_ROOT / "scripts" / "prove_checks.py").read_text(encoding="utf-8"))
+        scratch_write(self.root, ".gitignore", "build/\n")
+        scratch_write(self.root, "src/a.cpp", "a\n")
+        scratch_write(self.root, "results/check-proofs.json", "{}\n")
+        scratch_git(self.root, "add", "-A")
+        scratch_git(self.root, "commit", "-q", "-m", "the tree")
+        # What prepare_tree copies into its clone: here empty stand-ins, as no check runs.
+        for name in ("googletest", "hdrhistogram", "benchmark", "zstd"):
+            (self.root / "build" / "_deps" / f"{name}-src").mkdir(parents=True)
+
+    def run_prover(self, *arguments):
+        return subprocess.run([sys.executable, "-I", str(self.script), *arguments],
+                              capture_output=True, text=True, check=False,
+                              env=dict(os.environ, CXX=sys.executable))
+
+    def test_a_record_written_from_their_output_is_kept_by_the_prover(self):
+        done = self.run_prover("--key")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r"\Asha256:[0-9a-f]{64} [0-9a-f]{12}\n\Z")
+        key, commit = done.stdout.split()
+        self.assertEqual(key, prove.content_key(self.root))
+        self.assertEqual(commit, scratch_git(self.root, "rev-parse", "HEAD")[:12])
+        done = self.run_prover("--fingerprints")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        fingerprints = json.loads(done.stdout)
+        self.assertEqual(list(fingerprints), [fault.id for fault in prove.FAULTS])
+        kept = ("prover-key-names-only", "control-comment-only")
+        entries = [{"fault_id": fault, "fingerprint": fingerprints[fault],
+                    "verdict": "UNDETECTED" if fault.startswith("control") else "PROVEN",
+                    **({"control": True} if fault.startswith("control") else {})}
+                   for fault in kept]
+        (self.root / "results" / "check-proofs.json").write_text(json.dumps(
+            {"schema": prove.SCHEMA, "content_key": key, "source_commit": commit,
+             "faults": entries}))
+        done = self.run_prover("--only", ",".join(kept))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"prover-key-names-only: already PROVEN at content key {key[7:19]}, "
+                      f"source commit {commit}", done.stdout)
+        self.assertIn(f"control-comment-only: already UNDETECTED at content key {key[7:19]}, "
+                      f"source commit {commit}", done.stdout)
+        self.assertIn("2 of 2 faults as expected", done.stdout)
+
+    def test_they_need_no_clean_tree_and_prove_nothing(self):
+        scratch_write(self.root, "src/a.cpp", "changed and not committed\n")
+        for option in ("--key", "--fingerprints"):
+            with self.subTest(option=option):
+                done = self.run_prover(option)
+                self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((self.root / "build" / "fault-proofs").exists())
 
 
 class MacosResults(unittest.TestCase):

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Show every check failing on an injected fault. A check that cannot fail proves nothing.
 
-    python3 -I scripts/prove_checks.py [--force] [--only id,id] [--raw-logs DIR] [--list]
+    python3 -I scripts/prove_checks.py [--force] [--only id,id] [--raw-logs DIR]
+    python3 -I scripts/prove_checks.py --list | --key | --fingerprints
 
 Each fault in FAULTS names one step of scripts/check.sh and a patch in faults/ or a mutation
 below. For each fault this script:
@@ -20,12 +21,22 @@ A fault that goes undetected is reported as UNDETECTED, and the script exits 1. 
 weakened to get a pass: the gap gets fixed, and the fault stays.
 
 Results go to results/check-proofs.json after every fault, so a stopped run resumes where it
-stopped. A fault already PROVEN for this code is skipped unless --force. The key is the last
-commit that changed code, not prose or the summaries, plus a fingerprint of the fault itself:
-its fields and patch, the code of its mutation and of this script's verdict path, and the
-committed content of each file it edits, prose included.
+stopped. A fault already PROVEN for this code is skipped unless --force. The record is kept by
+the content key of HEAD's tree, not by a commit's id: a SHA-256 over the mode, blob id and path
+of every file HEAD's tree holds outside NOT_CODE (prose, the faults, this script and the two
+summaries), so two commits with the same tree have the same key, and a new id alone voids no
+proof. Each entry is kept besides by a fingerprint of the fault itself: its fields and patch,
+the code of its mutation and of this script's verdict path, the committed content of each file
+its patch edits and of each file its mutation's code names by its whole path, prose included.
+The record also names source_commit, the last commit that changed a keyed file, for the reader.
 Raw logs go to --raw-logs or CHECK_PROOF_LOGS, by default build/fault-proofs/logs. The
 toolchain comes from the environment.
+
+Three options print and exit 0, proving nothing and with no need of a clean tree: --list, each
+fault's id on a line; --key, one line "sha256:<64 hex digits> <12 hex digits>", the content key
+of HEAD's tree and the source commit; --fingerprints, one JSON object of each listed fault's id,
+the control's included, to the fingerprint this script, run as a program, holds its stored
+entry to now.
 
 Standard library only.
 """
@@ -50,7 +61,9 @@ FAULTS_DIR = REPO_ROOT / "faults"
 WORK = REPO_ROOT / "build" / "fault-proofs"
 TREE = WORK / "tree"
 OUTPUT = REPO_ROOT / "results" / "check-proofs.json"
-SCHEMA = "tick-store-check-proofs-1"
+SCHEMA = "tick-store-check-proofs-2"
+# What the content key leaves out, as git pathspecs: each fault's fingerprint holds what of it
+# made the fault's verdict.
 NOT_CODE = (":(exclude)results/check-proofs.json", ":(exclude)results/coverage.json",
             ":(exclude)*.md", ":(exclude)faults", ":(exclude)scripts/prove_checks.py")
 CHECK_FAILED = 1
@@ -3455,8 +3468,10 @@ FAULTS = (
 def fingerprint(fault, blob_of=None):
     """Changes when the fault does, so an edited fault cannot keep an old verdict: its fields,
     its patch, the code of its mutation and of this script's verdict path, and the committed
-    content of each file it edits. Prose and this script are outside source_commit, so a
-    fault's own key must hold what of them made its verdict (review E-5): its judging,
+    content of each file its patch edits and of each file its mutation's code names by its whole
+    path in a string constant; a mutation that finds its file by a pattern holds no file's
+    content (review R12-1). Prose and this script are outside the content key, so a fault's own
+    key must hold what of them made its verdict (review E-5): its judging,
     whether it is tolerated or a control (review RP-11), and the gate in main that keeps a
     stored verdict rather than proving it again (review RP-12)."""
     blob_of = blob_of or head_blobs().get
@@ -3575,9 +3590,49 @@ def git_in(root, *arguments):
     return done.stdout.strip()
 
 
-def source_commit():
-    """The last commit that changed code, so prose and these results do not undo a proof."""
-    return git_in(REPO_ROOT, "rev-list", "-1", "HEAD", "--", ".", *NOT_CODE)[:12]
+def source_commit(root=None):
+    """The last commit that changed a keyed file, which the record names for its reader. It no
+    longer keeps a record: a new id for the same tree would void it."""
+    root = REPO_ROOT if root is None else root
+    return git_in(root, "rev-list", "-1", "HEAD", "--", ".", *NOT_CODE)[:12]
+
+
+def keyed_files(root=None, commit="HEAD"):
+    """(mode, blob id, path), as bytes, of every file of the commit's tree outside NOT_CODE, by
+    git's own pathspec matching, the paths `git rev-list -1 HEAD -- . <NOT_CODE>` looks at: the
+    raw diff of the empty tree against the commit, with full ids. Read from the commit's tree,
+    never from the index or the work tree."""
+    root = REPO_ROOT if root is None else root
+    empty = subprocess.run(["git", "-C", str(root), "hash-object", "-t", "tree", "--stdin"],
+                           input=b"", capture_output=True, check=False)
+    listing = subprocess.run(["git", "-C", str(root), "diff-tree", "-r", "-z", "--raw",
+                              "--no-abbrev", "--no-renames", empty.stdout.strip().decode(),
+                              commit, "--", ".", *NOT_CODE], capture_output=True, check=False)
+    for done in (empty, listing):
+        if done.returncode != 0:
+            said = done.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"git {done.args[3]}: {said}")
+    fields = listing.stdout.split(b"\0")
+    files = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        parts = meta.split()
+        files.append((parts[1], parts[3], path))
+    return files
+
+
+def content_key(root=None, commit="HEAD"):
+    """What a record is kept by: "sha256:" and the SHA-256, in 64 hex digits, of each keyed
+    file's mode, blob id and path, in git's order. No commit id, date or name enters it, so two
+    commits with the same tree have the same key."""
+    digest = hashlib.sha256()
+    for mode, blob, path in keyed_files(root, commit):
+        digest.update(mode + b" " + blob + b" " + path + b"\0")
+    return f"sha256:{digest.hexdigest()}"
+
+
+def short_key(key):
+    """The first 12 hex digits of a content key, as the lines that name it show it."""
+    return str(key).removeprefix("sha256:")[:12]
 
 
 def require_clean_tree():
@@ -3760,18 +3815,22 @@ def is_proven(entry):
                                                 entry.get("verdict") == "UNDETECTED")
 
 
-def load_results(commit):
+def load_results(key):
+    """The stored entries of a record of this schema made at this content key. A record of
+    another schema, another key or none counts for nothing: every fault is proven again."""
     if OUTPUT.exists():
         document = json.loads(OUTPUT.read_text())
-        if document.get("source_commit") == commit:
+        if (isinstance(document, dict) and document.get("schema") == SCHEMA
+                and document.get("content_key") == key):
             return {entry["fault_id"]: entry for entry in document["faults"]}
     return {}
 
 
-def write_results(commit, compiler, entries):
+def write_results(key, commit, compiler, entries):
     ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]
     document = {
         "schema": SCHEMA,
+        "content_key": key,
         "source_commit": commit,
         "platform": f"{platform.system()} {platform.machine()}",
         "compiler": compiler,
@@ -3792,10 +3851,20 @@ def main(argv=None):
     parser.add_argument("--raw-logs", type=Path,
                         default=os.environ.get("CHECK_PROOF_LOGS") or WORK / "logs")
     parser.add_argument("--list", action="store_true", help="print the fault ids")
+    parser.add_argument("--key", action="store_true",
+                        help="print the content key of HEAD's tree and the source commit")
+    parser.add_argument("--fingerprints", action="store_true",
+                        help="print each listed fault's fingerprint as one JSON object")
     args = parser.parse_args(argv)
 
     if args.list:
         print("\n".join(fault.id for fault in FAULTS))
+        return 0
+    if args.key:
+        print(f"{content_key()} {source_commit()}")
+        return 0
+    if args.fingerprints:
+        print(json.dumps({fault.id: fingerprint(fault) for fault in FAULTS}, indent=2))
         return 0
     chosen = list(FAULTS)
     if args.only:
@@ -3807,8 +3876,8 @@ def main(argv=None):
 
     require_clean_tree()
     compiler = compiler_name()
-    commit = source_commit()
-    entries = load_results(commit)
+    key, commit = content_key(), source_commit()
+    entries = load_results(key)
     prepare_tree()
     args.raw_logs.mkdir(parents=True, exist_ok=True)
 
@@ -3817,14 +3886,15 @@ def main(argv=None):
         known = entries.get(fault.id)
         current = known is not None and known.get("fingerprint") == fingerprint(fault)
         if current and is_proven(known) and not args.force:
-            print(f"{fault.id}: already {known['verdict']} at {commit}", flush=True)
+            print(f"{fault.id}: already {known['verdict']} at content key {short_key(key)}, "
+                  f"source commit {commit}", flush=True)
             continue
         print(f"{fault.id}: {fault.check} ...", flush=True)
         entry = prove(fault, args.raw_logs)
         if fault.control:
             entry["control"] = True
         entries[fault.id] = entry
-        write_results(commit, compiler, entries)
+        write_results(key, commit, compiler, entries)
         print(f"  baseline {entry['baseline_passed']}, exit {entry['actual_exit']}, "
               f"{entry['verdict']}", flush=True)
         if not is_proven(entry):
