@@ -3769,10 +3769,11 @@ def prepare_tree():
     WORK.mkdir(parents=True, exist_ok=True)
     if not TREE.exists():
         git_in(REPO_ROOT, "clone", "--quiet", "--no-hardlinks", str(REPO_ROOT), str(TREE))
-        # The fetch below starts git's detached maintenance, which can still be writing under
-        # .git when a test removes the clone it made here (docs/NOTES.md, R18-1).
-        git_in(TREE, "config", "gc.auto", "0")
-        git_in(TREE, "config", "maintenance.auto", "false")
+    # The fetch below starts git's detached maintenance, which can still be writing under .git
+    # when a test removes the clone it made here: held still on every preparation, so a tree
+    # made before these lines is held too (docs/NOTES.md, R18-1 and R19-2).
+    git_in(TREE, "config", "gc.auto", "0")
+    git_in(TREE, "config", "maintenance.auto", "false")
     git_in(TREE, "fetch", "--quiet", "origin", "HEAD")
     git_in(TREE, "reset", "--quiet", "--hard", "FETCH_HEAD")
     # A link, which the .gitignore rule for a folder misses, so a clean would remove it.
