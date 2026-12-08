@@ -1,0 +1,12 @@
+diff --git a/tests/scripts/test_prove_checks.py b/tests/scripts/test_prove_checks.py
+index d67de1f..bcfbeb2 100644
+--- a/tests/scripts/test_prove_checks.py
++++ b/tests/scripts/test_prove_checks.py
+@@ -319,7 +319,6 @@ class ContentKey(unittest.TestCase):
+         self.addCleanup(shutil.rmtree, self.root)
+         scratch_git(self.root, "init", "-q")
+         scratch_git(self.root, "config", "gc.auto", "0")
+-        scratch_git(self.root, "config", "maintenance.auto", "false")
+         for name in (*EXCLUDED_FILES, *KEYED_FILES):
+             scratch_write(self.root, name, f"{name}\n")
+         self.commit("the tree")

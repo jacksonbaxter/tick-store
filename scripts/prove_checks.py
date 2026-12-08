@@ -3553,6 +3553,12 @@ FAULTS = (
           "an exported tree without holding the page outside the history tokens to a fresh "
           "render", CHECK_FAILED,
           "FAIL: test_an_export_whose_page_differs_outside_those_tokens_fails (__main__.Commits"),
+    # Review R18-1: a scratch repository a test commits to and removes is held still first.
+    Fault("script-test-maintenance-left-on", "py-scripts", "ContentKey's scratch repository "
+          "is made without maintenance.auto false, so each commit there starts git's detached "
+          "maintenance, which can still be writing under .git when the test removes it",
+          CHECK_FAILED, "tests/scripts/test_prove_checks.py: ContentKey.setUp: a repository made "
+          "by git init lacks maintenance.auto false"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
