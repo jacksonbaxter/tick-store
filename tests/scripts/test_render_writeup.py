@@ -29,6 +29,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # Git exports GIT_DIR and its kin to hooks and to `git rebase --exec`. Inherited, they would
 # turn this file's git calls on the caller's repository instead of its own scratch ones: git's
@@ -769,6 +770,17 @@ class Commits(Tree):
         self.git("commit", "-qm", "a library change after the row's commit")
         self.map_row(earlier, self.git("rev-parse", "HEAD").strip())
         self.refused("kind 'later': its files name ", "differs there: ['src/store.cpp']")
+
+    def test_a_resolver_that_fails_leaves_the_commits_waiting(self):
+        # A git command the resolver runs fails: the essay waits on history with what failed,
+        # and hands git no commit as the file names it.
+        self.later(self.EXCEPTION)
+        self.history("docs/NOTES.md")
+        failed = RENDER.commit_ids.GitFailed("git rev-list exited 128: a failure for the test")
+        with mock.patch.object(RENDER.commit_ids.Resolver, "resolve", side_effect=failed):
+            rendered = self.rendered()
+        self.assertEqual(rendered.waiting.get("commit_exceptions"), RENDER.HISTORY)
+        self.assertIn("a failure for the test", rendered.states["commit_exceptions"])
 
     def test_an_exception_at_a_commit_merely_in_the_store_waits(self):
         # A commit reached by no ref, with the later commit's very tree: git would compare it,

@@ -13,6 +13,7 @@ committed map holds, and every id the results files store resolves.
 """
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
@@ -419,6 +420,79 @@ class Check(FixtureTest):
         self.assertEqual(code, check_ties.EXIT_REFUSED, out)
         self.assertIn(f"check_ties: the pins file (replaced_comparison_files): Linux-12302019-"
                       f"full-{kept}.json: {kept} names no commit this checkout holds", err)
+
+    def pin_fuzz_file(self, label, commit):
+        """results/fuzz-g3-<label>.json, naming `commit`, pinned by its SHA-256 under a stand-in
+        key that the fuzz kind declares and PIN_NAMES lets pin that file alone."""
+        name = f"fuzz-g3-{label}.json"
+        write(self.root, f"results/{name}", json.dumps({"header": {"commit": commit}}) + "\n")
+        digest = hashlib.sha256((self.root / "results" / name).read_bytes()).hexdigest()
+        kinds = tuple(dataclasses.replace(kind, pin="stand_in_pins") if kind.name == "fuzz"
+                      else kind for kind in check_ties.KINDS)
+        for patcher in (mock.patch.object(check_ties, "KINDS", kinds),
+                        mock.patch.dict(check_ties.PIN_NAMES, {"stand_in_pins": (name,)})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        write(self.root, "scripts/data_pins.json",
+              json.dumps(dict(PINS, stand_in_pins={name: digest})) + "\n")
+        return name
+
+    def test_a_pinned_file_s_commit_must_resolve(self):
+        name = self.pin_fuzz_file(self.earlier[:12], self.earlier[:12])
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_OK, err)
+        self.assertIn(f"{name}: pinned under stand_in_pins", out)
+        absent = made_up("a pinned file's commit", 12)
+        write(self.root, f"results/{name}", json.dumps({"header": {"commit": absent}}) + "\n")
+        digest = hashlib.sha256((self.root / "results" / name).read_bytes()).hexdigest()
+        write(self.root, "scripts/data_pins.json",
+              json.dumps(dict(PINS, stand_in_pins={name: digest})) + "\n")
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+        self.assertIn(f"{name}: {absent} names no commit this checkout holds, and no row", err)
+        self.assertNotIn(f"{name}: pinned", out)
+
+    def test_the_id_in_a_pinned_file_s_name_must_resolve(self):
+        label = made_up("a pinned file's name", 12)
+        name = self.pin_fuzz_file(label, self.earlier[:12])
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+        self.assertIn(f"{name}: its name's {label} names no commit this checkout holds, and no "
+                      "row", err)
+        self.assertNotIn(f"{name}: pinned", out)
+
+    def test_the_id_in_a_bench_or_diag_file_s_name_must_resolve(self):
+        for folder in ("bench", "diag"):
+            with self.subTest(folder=folder):
+                label = made_up(f"a {folder} file's name", 12)
+                name = f"{folder}/Linux-x-{label}.json"
+                write(self.root, f"results/{name}",
+                      json.dumps({"header": {"commit": self.repo.code}}) + "\n")
+                code, out, err = self.run_check()
+                self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+                self.assertIn(f"{name}: its name's {label} names no commit this checkout holds, "
+                              f"and no row", err)
+                (self.root / "results" / name).unlink()
+
+    def test_a_shallow_clone_refuses_a_name_the_resolver_refuses(self):
+        # A form of two rows is no want of history: a shallow clone refuses it as a full one does,
+        # though it lacks every commit the file and the rows name.
+        stem = made_up("a gate's two rows", 12)
+        self.rows += [(stem + made_up("one", 28), self.repo.code, self.repo.tree),
+                      (stem + made_up("two", 28), self.repo.code, self.repo.tree)]
+        write(self.root, f"results/fuzz-gate-{stem}.json",
+              json.dumps({"header": {"commit": self.repo.code}}) + "\n")
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+        write(self.root, "docs/more.md", "more\n")
+        self.repo.commit("one more")
+        shallow = self.dir / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)],
+                       check=True, capture_output=True)
+        code, out, err = self.run_check(shallow, False)
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out + err)
+        self.assertIn(f"fuzz-gate-{stem}.json: its name's {stem} is a form of 2 rows of "
+                      "scripts/commit_ids.csv", err)
 
     def test_a_hex_word_in_a_script_must_resolve_or_be_listed(self):
         word = made_up("a word", 12)

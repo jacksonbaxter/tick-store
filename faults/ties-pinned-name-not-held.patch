@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b168744..235e65d 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -928,7 +928,7 @@ def judge(repo, path, name, pins, history):
+             counted = (f"; {len(measured_changes(repo, full, kind))} measured paths changed "
+                        "since" if full else "")
+             counts.append(f"{commit[:12]}{counted}")
+-        label = name_id(kind, name) if history else None
++        label = None
+         if label is not None:
+             held_up.append(unresolved(repo, label, resolve(repo, label), "its name's "))
+         refused = [line for outcome, line in filter(None, held_up) if outcome == "refused"]

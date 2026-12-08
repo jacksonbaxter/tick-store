@@ -1,0 +1,13 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+index 3bee7c3..b00491c 100644
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -2168,7 +2168,7 @@ def resolved(resolver, commit):
+     try:
+         answer = resolver.resolve(commit)
+     except OSError as error:
+-        raise Waiting("history", "git", str(error)[:80]) from None
++        return commit
+     if answer.commit is None:
+         raise Waiting("history", "git", f"{commit[:12]} {answer.reason}"[:80])
+     return answer.commit

@@ -3191,6 +3191,23 @@ FAULTS = (
     Fault("ties-row-over-history-unheld", "py-scripts", "check_ties.py passes a row of the map "
           "whose own id is a form of a commit of HEAD's history", CHECK_FAILED,
           "FAIL: test_a_row_s_id_that_is_a_form_of_a_commit_of_the_history_fails (__main__.Check"),
+    # Rules of check_ties.py and render_writeup.py that no test caught when each was taken out.
+    Fault("ties-pinned-commit-not-held", "py-scripts", "check_ties.py lets a pinned file's "
+          "commit go unresolved: the pin holds though the commit names nothing here",
+          CHECK_FAILED, "FAIL: test_a_pinned_file_s_commit_must_resolve (__main__.Check"),
+    Fault("ties-pinned-name-not-held", "py-scripts", "check_ties.py lets the id in a pinned "
+          "file's name go unresolved", CHECK_FAILED,
+          "FAIL: test_the_id_in_a_pinned_file_s_name_must_resolve (__main__.Check"),
+    Fault("ties-name-kinds-drop-bench-diag", "py-scripts", "check_ties.py no longer holds the id "
+          "in the name of a bench or a diag file, which are named by their commit",
+          CHECK_FAILED, "FAIL: test_the_id_in_a_bench_or_diag_file_s_name_must_resolve "
+          "(__main__.Check"),
+    Fault("ties-shallow-refusal-unjudged", "py-scripts", "check_ties.py, in a shallow clone, "
+          "takes an id the resolver refuses, a form of two rows, as not judged", CHECK_FAILED,
+          "FAIL: test_a_shallow_clone_refuses_a_name_the_resolver_refuses (__main__.Check"),
+    Fault("writeup-resolver-error-passes", "py-scripts", "render_writeup.py hands git a commit "
+          "as the file names it when the resolver's git command fails", CHECK_FAILED,
+          "FAIL: test_a_resolver_that_fails_leaves_the_commits_waiting (__main__.Commits"),
     # The essay's render, scripts/render_writeup.py, and its step.
     Fault("writeup-typed-number-unchecked", "py-scripts", "render_writeup.py lets a number typed "
           "in the essay's template through", CHECK_FAILED,
