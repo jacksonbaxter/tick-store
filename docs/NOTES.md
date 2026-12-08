@@ -8860,6 +8860,79 @@ R15-5: an id glued to a digit or to a letter a to f is held, as part of a longer
 run of more than 40 hex characters is not (`39f0563`). The rest are notes; 21 of the 22 claims
 it checked held ([R17-1 to R17-6](REVIEW.md#the-outside-read-of-the-fixes-of-r15-and-r16-r17)).
 
+### CI and the Linux host at `30007d8`, the host's restart and the re-proof's start
+
+2026-12-08. At `30007d8`, this branch's head, CI ran every job, the Linux host ran the whole
+check twice, as its own restart ended the first run, and the full fault re-proof began before
+the second run had ended.
+
+- **CI at `30007d8`.** Run 48007613330 ran 16 jobs, from 07:05Z to 09:44Z. Fourteen passed, and
+  check.sh's summary in each gives "fail 0, blocked 0, skipped 0". The two repo jobs, on Linux
+  and on macOS, passed eight steps and failed one, `check-ties`, with "32 files: 30 same, 1
+  pinned, 1 differs, 0 no commit, 0 no kind, 0 refused, 0 unjudged". The step's log in a clone
+  of this history at `30007d8` names the one that differs: `results/check-proofs.json`, "a
+  record of the old schema tick-store-check-proofs-1", made at an earlier tree, which differs
+  until the re-proof's record replaces it. No job was run again.
+- **Three earlier runs.** Run 46885295226, at the last tip of `jb-build` before the rewrite,
+  whose tree is `7880c813e`'s, failed: in its first attempt no hosted runner took "unit on
+  macos-arm64", which was cancelled, and a second attempt ran that job alone, which passed; both
+  repo jobs failed `check-ties` alone, with the line above, and the other thirteen jobs passed.
+  Run 47155503332, at the tip of `jb-build` as I first rewrote it on 3 December, with the same
+  tree, failed the same way: no hosted runner took "clang-tidy on macos-arm64", which was
+  cancelled and not run again, both repo jobs failed `check-ties` alone, with the line above,
+  and the other thirteen passed. Run 47541886286, at `66a1c43`, `main` as I rewrote it on 5
+  December, passed all 16 jobs.
+- **The Linux host's first run.** I started the whole check at `30007d8` on the Linux host at
+  07:06:21Z, due to end at about 13:50Z. Its first part, the repo steps in a checkout, ended at
+  07:13Z as expected: pass 7, fail 1, `check-ties`, with the line above. At 11:02:02Z the host
+  shut down cleanly, and it was up again at 11:02:24Z: its own scheduled restart, at 04:02 its
+  local time, as on 14 and 23 November. The run died in the second of its 32 steps, `dev-test`.
+  No check failed; the slip was mine. I started an untimed run of nearly seven hours across
+  that hour without asking whether it would survive it. Since then a long run on that host
+  starts after 11:47 UTC and is due to end before 08:42 UTC the next day.
+- **The second run.** Started again at 14:21:47Z, it ended at 21:40:41Z. In a checkout, the repo
+  steps gave pass 7, fail 1, the one `check-ties`, with the line above; `py-scripts` ran 1,514
+  tests with 2 skipped. On an exported tree, the whole `scripts/check.sh` gave pass 28, fail 0,
+  blocked 0, skipped 4, in 25,941 s. The four skipped are `check-ties`, `render-check` and
+  `writeup-check`, which need git history, which an export does not have, and `actionlint`,
+  which is not installed there. `dev-test` and `asan-test` ran 904 unit tests each, with the
+  two `ItchRealDay` tests skipped; `tsan-test` ran 691; `clang-tidy` passed on 122 files; the
+  13 fuzz targets passed; and `coverage` gave "lines 93.94%, functions 97.13%, required 256/256
+  reached". `py-scripts` skipped 12 of its 1,514 tests on the export, against 2 in the
+  checkout. Eleven script tests are marked to skip on an exported tree, each with its reason,
+  that an export has no git history, commit or HEAD for it to read; the host's output gives
+  the count of skips only, not which tests they were.
+- **The re-proof's start.** I launched the full fault re-proof on the Mac at 17:00:37Z, at
+  `30007d8`. Its runner's log gives the content key `ed87fe1d1349` with the source commit
+  `39f056319f51`, a clone that holds this history only, 932 commits, and "751 calls to make of
+  751". The prover lists 752 lines, the 751 faults and, last, the control,
+  `control-comment-only`; this pass makes a call for each but `ties-measured-code-changed`,
+  which is judged on `check-ties` and waits, as before, for the record's commit. The runner
+  starts no call from 08:34 to 11:35 UTC on any day, so that none is running when the Mac is
+  held on some nights. The dry run's typical times come to 98.4 hours of calls, so about five
+  days with those daily hours.
+- **Why it did not wait for the second run.** It began 4 h 40 min before the host's second run
+  ended. Three things were shown first. CI at `30007d8` had passed every job but the two repo
+  jobs' `check-ties`, above. The repo steps had passed on the host itself, in a checkout at
+  `30007d8`, in the first run's first part; the second run's gives the same. And nothing
+  compiled differs between `30007d8` and `df30436`, whose tree passed the host's last whole
+  check before then, on 26 November, with pass 28, fail 0, blocked 0, skipped 4 on the export,
+  the same four. `git diff --stat df30436 30007d8` gives 55 files: Python scripts, four
+  changed and two new, and the id map, `scripts/commit_ids.csv`; their tests, six files, two
+  of them new; 36 fault patches, 29 new and 7 remade; four documents under `docs/`; and
+  README.md and WRITEUP.md. Under `src/`, `include/`, `tests/unit/`, `tests/cmake/`, `fuzz/`,
+  `bench/`, `tools/`, `compare/`, `cmake/`, `.github/`, `results/` and the CMake files it gives
+  nothing. What stood to be lost was machine time only: had the host's check failed on
+  something that needed a change to a keyed file, I would have stopped the re-proof and begun
+  it again at the new key. I read the host's check before anything was committed on top of
+  `30007d8`, and it ended as expected, so the re-proof stands. I chose to start it when I could
+  read its first verdicts: a run of five days started unseen is worse than one whose first
+  verdicts are read as it begins. Its result is not in this entry; it comes with the record's
+  commit.
+- **A commit message.** `0537a02`'s message says the fingerprint docstring had one line of 135
+  characters "and two short ones after a reflow"; those two were of 74 and 90 characters. A
+  message already made is not reworded.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
