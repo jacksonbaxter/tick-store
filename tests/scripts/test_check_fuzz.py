@@ -64,6 +64,8 @@ def make_repo(root):
         shutil.rmtree(root)
     root.mkdir(parents=True)
     git(root, "init", "-q")
+    git(root, "config", "gc.auto", "0")
+    git(root, "config", "maintenance.auto", "false")
     for name, text in CODE.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")

@@ -69,6 +69,8 @@ class EntryTest(unittest.TestCase):
         self.repo = self.dir / "repo"
         self.repo.mkdir()
         git(self.repo, "init", "-q")
+        git(self.repo, "config", "gc.auto", "0")
+        git(self.repo, "config", "maintenance.auto", "false")
         for name, text in fuzz_fixture.CODE.items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / name).write_text(text, encoding="utf-8")

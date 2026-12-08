@@ -319,6 +319,7 @@ class ContentKey(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         scratch_git(self.root, "init", "-q")
         scratch_git(self.root, "config", "gc.auto", "0")
+        scratch_git(self.root, "config", "maintenance.auto", "false")
         for name in (*EXCLUDED_FILES, *KEYED_FILES):
             scratch_write(self.root, name, f"{name}\n")
         self.commit("the tree")
@@ -423,6 +424,8 @@ class ContentKey(unittest.TestCase):
             root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
             self.addCleanup(shutil.rmtree, root)
             scratch_git(root, "init", "-q")
+            scratch_git(root, "config", "gc.auto", "0")
+            scratch_git(root, "config", "maintenance.auto", "false")
             for path, text in files.items():
                 scratch_write(root, path, text)
             scratch_git(root, "add", "-A")
@@ -492,6 +495,7 @@ class ReadOnlyOptions(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         scratch_git(self.root, "init", "-q")
         scratch_git(self.root, "config", "gc.auto", "0")
+        scratch_git(self.root, "config", "maintenance.auto", "false")
         self.script = self.root / "scripts" / "prove_checks.py"
         scratch_write(self.root, "scripts/prove_checks.py",
                       (REPO_ROOT / "scripts" / "prove_checks.py").read_text(encoding="utf-8"))

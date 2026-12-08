@@ -109,6 +109,8 @@ class LauncherTest(unittest.TestCase):
         (self.repo / "src").mkdir(parents=True)
         (self.repo / "src" / "code.cpp").write_text("int f();\n")
         git(self.repo, "init", "-q")
+        git(self.repo, "config", "gc.auto", "0")
+        git(self.repo, "config", "maintenance.auto", "false")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "code")
         self.commit = git(self.repo, "rev-parse", "HEAD")

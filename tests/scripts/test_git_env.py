@@ -261,6 +261,8 @@ def git(repo, *arguments):
 def make_repo(root, text):
     root.mkdir(parents=True)
     git(root, "init", "-q")
+    git(root, "config", "gc.auto", "0")
+    git(root, "config", "maintenance.auto", "false")
     (root / "file.txt").write_text(text, encoding="utf-8")
     git(root, "add", "file.txt")
     git(root, "commit", "-q", "-m", text.strip())
@@ -336,6 +338,8 @@ class GitVariables(unittest.TestCase):
         script.write_text(f"""#!/bin/sh
 env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p' > "{seen}"
 git init -q "{made}" &&
+git -C "{made}" config gc.auto 0 &&
+git -C "{made}" config maintenance.auto false &&
 git -C "{made}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \\
     commit -q --allow-empty -m made
 """)

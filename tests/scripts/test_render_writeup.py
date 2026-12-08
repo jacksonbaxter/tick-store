@@ -729,6 +729,8 @@ class Commits(Tree):
         """Two commits, the second changing one path; the demo file names the first, the later
         file the second."""
         self.git("init", "-q")
+        self.git("config", "gc.auto", "0")
+        self.git("config", "maintenance.auto", "false")
         self.git("add", "-A")
         self.git("commit", "-qm", "first")
         first = self.git("rev-parse", "HEAD").strip()
