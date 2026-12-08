@@ -1,0 +1,14 @@
+diff --git a/scripts/commit_ids.py b/scripts/commit_ids.py
+index 3a724bf..55a32a7 100644
+--- a/scripts/commit_ids.py
++++ b/scripts/commit_ids.py
+@@ -240,9 +240,6 @@ class Resolver:
+                           + "), so it names no one commit")
+         if rows:
+             row = rows[0]
+-            shadowed = self.history_commit_of(row)
+-            if shadowed is not None:
+-                return Answer(form, REFUSED, row=row, reason=self.shadow_reason(row, shadowed))
+             problem = self.row_problem(row)
+             if problem is None:
+                 return Answer(form, RESOLVED, commit=row.commit, held=row.commit, row=row)

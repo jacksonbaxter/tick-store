@@ -155,13 +155,35 @@ class Resolve(FixtureTest):
         self.assertEqual(self.repo.resolve(earlier).state, commit_ids.ABSENT)
 
     def test_a_row_wins_over_the_store_and_the_history(self):
-        # The stray commit and HEAD each resolve otherwise; a row for their form decides.
+        # The stray commit and HEAD each resolve otherwise; a row for their form decides. A
+        # row's own id may not be a form of a commit of HEAD's history (the next test), so the
+        # row HEAD's short form matches is an earlier id that shares HEAD's first seven digits.
+        shared = self.repo.head[:7] + made_up("shares HEAD's first seven", 5)
+        self.assertFalse(self.repo.head.startswith(shared))
         write(self.root, commit_ids.MAP, map_text(
             *sorted(((self.repo.stray[:12], self.repo.code, self.repo.tree),
-                     (self.repo.head[:12], self.repo.code, self.repo.tree)))))
-        for form in (self.repo.stray[:12], self.repo.head[:12], self.repo.head[:7]):
+                     (shared, self.repo.code, self.repo.tree)))))
+        for form in (self.repo.stray[:12], self.repo.head[:7]):
             with self.subTest(form=form):
                 self.assertEqual(self.repo.resolve(form).commit, self.repo.code)
+
+    def test_a_row_whose_id_is_a_form_of_a_commit_of_the_history_is_refused(self):
+        # Such a row would send a commit of this history, which resolves to itself, elsewhere.
+        write(self.root, commit_ids.MAP, map_text((self.repo.head[:12], self.repo.code,
+                                                    self.repo.tree)))
+        for form in (self.repo.head[:12], self.repo.head[:7]):
+            with self.subTest(form=form):
+                answer = self.repo.resolve(form)
+                self.assertEqual((answer.state, answer.commit), (commit_ids.REFUSED, None))
+                self.assertIn(f"has the id {self.repo.head[:12]}, a form of "
+                              f"{self.repo.head[:12]}, a commit of HEAD's history, which the row "
+                              f"would send to {self.repo.code[:12]}", answer.reason)
+        # The whole id is no form of the row's shorter id, and resolves to itself.
+        self.assertEqual(self.repo.resolve(self.repo.head).commit, self.repo.head)
+        # A commit merely in the store is no commit of the history: its row stands.
+        write(self.root, commit_ids.MAP, map_text((self.repo.stray[:12], self.repo.code,
+                                                    self.repo.tree)))
+        self.assertEqual(self.repo.resolve(self.repo.stray[:12]).commit, self.repo.code)
 
     def test_a_form_of_two_rows_is_refused(self):
         stem = made_up("stem", 12)
@@ -357,6 +379,18 @@ class Check(FixtureTest):
         self.assertEqual(code, check_ties.EXIT_REFUSED, out)
         self.assertIn(f"check_ties: results/census-10302019.json: {self.earlier[:12]} is a form "
                       "of 2 rows of scripts/commit_ids.csv (line 2, line 3)", err)
+
+    def test_a_row_s_id_that_is_a_form_of_a_commit_of_the_history_fails(self):
+        # A row for the first commit's own short form, sending it to the later commit: no
+        # results file cites it, so the map's own rule alone refuses it.
+        later = self.repo.head
+        self.rows.append((self.repo.code[:12], later, self.repo.head_tree))
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+        self.assertIn(f": {self.repo.code[:12]} is a form of {self.repo.code[:12]}, a commit of "
+                      f"HEAD's history, which the row would send to {later[:12]}: a row is for "
+                      "an id of the earlier history alone", err)
+        self.assertIn("census-10302019.json: ok", out)
 
     def test_a_row_s_id_that_is_a_form_of_another_s_fails(self):
         self.rows.append((self.earlier[:12], self.repo.code, self.repo.tree))

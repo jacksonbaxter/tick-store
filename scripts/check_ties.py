@@ -87,9 +87,11 @@ store included. Messages name each id as the file carries it.
 
 The same step holds the map and every place an id must resolve. The map is well formed (its
 header, three columns, the hex lengths, sorted, no id twice); each row's commit is in HEAD's
-history and has the row's tree; each row's id stands as a whole hex word in a tracked file other
-than the map, so the list cannot grow by itself; and no cited form is a form of two rows, neither
-a hex word in a tracked text file nor a row's own id. An id must resolve, in HEAD's history or
+history and has the row's tree; no row's id is a form of a commit of HEAD's history, which the
+row would send elsewhere (in a shallow clone, of the history it holds); each row's id stands as a
+whole hex word in a tracked file other than the map, so the list cannot grow by itself; and no
+cited form is a form of two rows, neither a hex word in a tracked text file nor a row's own id.
+An id must resolve, in HEAD's history or
 through exactly one row, as every value of a commit key anywhere in a results file; as the id in
 the name of a results file whose kind names its files by their commit, NAME_CARRIES_COMMIT; as
 the id in the name of every file a line of the pins file pins (REPLACED_KEPT and PIN_NAMES are
@@ -1119,6 +1121,13 @@ def commit_id_problems(repo, history, pins):
             waiting.append(f"{commit_ids.MAP}:{row.line}")
         else:
             problems.append(f"{commit_ids.MAP}:{row.line}: {row.cited_id}: {why}")
+    for row in resolver.rows:
+        shadowed = resolver.history_commit_of(row)
+        if shadowed is not None:
+            problems.append(f"{commit_ids.MAP}:{row.line}: {row.cited_id} is a form of "
+                            f"{shadowed[:12]}, a commit of HEAD's history, which the row would "
+                            f"send to {row.commit[:12]}: a row is for an id of the earlier "
+                            "history alone")
     texts = [(name, text) for name, text in tracked_texts(repo) if name != commit_ids.MAP]
     where_of = {}
     for name, text in texts:

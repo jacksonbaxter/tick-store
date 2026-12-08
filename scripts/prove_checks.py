@@ -3182,6 +3182,15 @@ FAULTS = (
           "commits it compares as the results files name them, not as the resolver resolves "
           "them", CHECK_FAILED, "FAIL: test_an_exception_at_an_earlier_id_is_compared_at_its_row_s_"
           "commit (__main__.Commits"),
+    # A row whose own id is a form of a commit of HEAD's history would send that commit to the
+    # row's: the resolver refuses to answer through it, and check-ties refuses the row.
+    Fault("ids-row-over-history-resolved", "py-scripts", "commit_ids.py answers through a row "
+          "whose own id is a form of a commit of HEAD's history, sending that commit elsewhere",
+          CHECK_FAILED, "FAIL: test_a_row_whose_id_is_a_form_of_a_commit_of_the_history_is_"
+          "refused (__main__.Resolve"),
+    Fault("ties-row-over-history-unheld", "py-scripts", "check_ties.py passes a row of the map "
+          "whose own id is a form of a commit of HEAD's history", CHECK_FAILED,
+          "FAIL: test_a_row_s_id_that_is_a_form_of_a_commit_of_the_history_fails (__main__.Check"),
     # The essay's render, scripts/render_writeup.py, and its step.
     Fault("writeup-typed-number-unchecked", "py-scripts", "render_writeup.py lets a number typed "
           "in the essay's template through", CHECK_FAILED,

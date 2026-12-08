@@ -20,9 +20,10 @@ commit only where
   (ii) it is a form of exactly one row, equal to the row's `cited_id` or a prefix of it, and
        that row's commit is HEAD or an ancestor of HEAD and has the row's tree.
 A row wins over (i) for a form it matches. Anything else is refused with its reason: a form of
-two rows; a row whose commit is not in HEAD's history or has another tree; and a commit that is
-merely an object in this checkout's store, on another branch or left by a rewrite, which a fresh
-clone of this history would not hold. A map that is not well formed resolves nothing.
+two rows; a row whose commit is not in HEAD's history or has another tree; a row whose own id is
+a form of a commit of HEAD's history, which would send that commit to another; and a commit that
+is merely an object in this checkout's store, on another branch or left by a rewrite, which a
+fresh clone of this history would not hold. A map that is not well formed resolves nothing.
 
 What a clone of this history alone can verify is that each row's commit is in HEAD's history
 and has the row's tree; that the earlier commit had that tree is the earlier history's to show.
@@ -150,6 +151,7 @@ class Resolver:
             self.rows, self.problems = [], [f"{MAP} cannot be read: {error}"]
         self._firsts = [row.cited_id for row in self.rows]
         self._history = None
+        self._sorted_history = None
         self._held = {}
 
     def history(self):
@@ -174,6 +176,17 @@ class Resolver:
                                     and found[0].startswith(form) else None)
         return {form: self._held[form] for form in forms}
 
+    def history_commit_of(self, row):
+        """The commit of HEAD's history the row's own id is a form of, or None. Such a row would
+        send that commit, which (i) resolves to itself, to the row's commit instead."""
+        if self._sorted_history is None:
+            self._sorted_history = sorted(self.history())
+        index = bisect.bisect_left(self._sorted_history, row.cited_id)
+        if index < len(self._sorted_history) and \
+                self._sorted_history[index].startswith(row.cited_id):
+            return self._sorted_history[index]
+        return None
+
     def rows_of(self, form):
         """The rows a form is a form of: those whose cited_id it equals or is a prefix of."""
         index = bisect.bisect_left(self._firsts, form)
@@ -197,6 +210,13 @@ class Resolver:
             return OUTSIDE, f"{where}, which this checkout holds and HEAD's history does not"
         return ABSENT, f"{where}, which this checkout does not hold"
 
+    @staticmethod
+    def shadow_reason(row, commit):
+        """Why a row whose own id is a form of a commit of HEAD's history holds nothing."""
+        return (f"its row, {MAP}:{row.line}, has the id {row.cited_id}, a form of "
+                f"{commit[:12]}, a commit of HEAD's history, which the row would send to "
+                f"{row.commit[:12]}: a row is for an id of the earlier history alone")
+
     def resolve(self, form):
         if not isinstance(form, str) or not FORM.fullmatch(form):
             return Answer(str(form), REFUSED, reason="is not a commit id of 7 to 40 lower-case "
@@ -211,6 +231,9 @@ class Resolver:
                           + "), so it names no one commit")
         if rows:
             row = rows[0]
+            shadowed = self.history_commit_of(row)
+            if shadowed is not None:
+                return Answer(form, REFUSED, row=row, reason=self.shadow_reason(row, shadowed))
             problem = self.row_problem(row)
             if problem is None:
                 return Answer(form, RESOLVED, commit=row.commit, held=row.commit, row=row)
