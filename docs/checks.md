@@ -100,7 +100,8 @@ never printed as none. Every file a token reads names one measured commit, but f
 the list declares with their reasons, which the essay names through a generated token. A file
 measured at another commit is taken only where every path that the files read at the measured
 commit measure, by `check_ties.py`'s own kinds, and their input pins are the same at both
-commits, as `git diff` shows; that is not judged in a tree with no history. A file under a pin of `scripts/data_pins.json` is read only
+commits, as `git diff` shows, each commit resolved first as below, through
+`scripts/commit_ids.py`; that is not judged in a tree with no history. A file under a pin of `scripts/data_pins.json` is read only
 through a kind that declares the pin, and each paragraph showing its figures says so. A word that
 compares, ranks or judges, or a number in words, must sit inside a claim of the list whose
 condition reads the figures its sentence prints, or be carried by a token; the Missed targets and
@@ -214,7 +215,7 @@ started, which the gate held to no rule and the file keeps unjudged; and the unt
 ran the gate, which no kind ties.
 
 `check_ties.py` examines every file under `results/`, and fails one of no kind. It refuses a
-commit not in HEAD's history, a symbolic link git tracks in a compared path, and any git command
+commit that does not resolve, by the rules below, a symbolic link git tracks in a compared path, and any git command
 that fails, naming it: a missing object, a `.git` git cannot read (named so whether or not a
 checkout holds the tree), a folder inside a checkout
 given as the checkout, or a results folder outside it. A pin names its file by its exact path
@@ -232,6 +233,39 @@ assembled a file is compared with the last commit that wrote the file, so any la
 the file, by hand or not, resets that comparison, and nothing shows the bytes are what the
 assembler wrote; a new file this checkout's own excludes hide is not seen; and it compares the
 work tree, which CI's clean checkout makes the commit.
+
+Commit ids written before I rewrote this repository's history in December 2026 name commits of
+the earlier history, which a clone of this one does not hold (docs/NOTES.md, Commit ids written
+before the rewrite). `scripts/commit_ids.py` resolves each stored id a check or a render hands to
+git: to the commit itself where it is HEAD or an ancestor of HEAD, or, where the id is a form of
+exactly one row of `scripts/commit_ids.csv`, the row's `cited_id` or a prefix of it of at least 7
+hex digits, to that row's commit, which must be HEAD or an ancestor of HEAD and have the row's
+tree. A row wins over the history for a form it matches. Anything else is refused with its
+reason: a form of two rows, a row whose commit is outside HEAD's history or has another tree, and
+a commit merely in the store, on another branch or left by the rewrite, which a fresh clone would
+not hold. `check_ties.py` resolves each results file's commit and each pin's before it asks git
+anything, and names the id as the file carries it. `render-check` runs G-3's validator,
+`scripts/check_fuzz.py`, unchanged, through `scripts/check_fuzz_resolved.py`, which hands its git
+calls the resolved commit and answers one the resolver refuses as git answers for a commit it
+does not hold, so `check_fuzz.py` prints its own refusal. `writeup-check` resolves the two
+commits it compares before `git diff`. `check-ties` also holds the map, a line for each problem:
+it is well formed (the header `cited_id,commit,tree`, three columns, the hex lengths, sorted, no
+id twice, no row's id a form of another's); each row's commit is in HEAD's history with the row's
+tree; each row's id stands as a whole word in a tracked file other than the map, so no row stays
+that nothing cites; and no hex word of a tracked text file is a form of two rows. Where an id must
+resolve, each that does not fails: a commit key's value anywhere in a results file, the id in a
+results file's name where its kind's pattern carries one, the id in each name a pin of the pins
+file gives, and every hex word of 7 to 40 characters holding a letter and a digit, not after `0x`, in the
+tracked text files under `scripts/`, `tests/`, `faults/`, `.github/`, `compare/`, `fuzz/`,
+`bench/`, `src/`, `include/` and `cmake/`, but the Markdown, the map and a patch's `index` lines.
+A word there that is no commit of this repository stands in `check_ties.py`'s `NOT_IDS` with its
+reason, and an entry no scanned file holds fails. In a shallow clone a commit the clone lacks or
+cuts short of is not judged, as before the map, and in an exported tree only the map's form is
+held. What it does not check: that an earlier commit had the tree its row gives, which only the
+earlier history can show; an id written in digits alone, or a hex word in prose, which cannot be
+told from a number or a word, so such an id is held through its row only; and the scripts run by
+hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`,
+`scripts/gate_results.py` and `scripts/diag_summary.py`, which do not resolve through the map.
 
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
 `prove_checks.py` before it clones anything, and `check_ties.py`, `check_hygiene.py`,

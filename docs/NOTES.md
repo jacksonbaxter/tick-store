@@ -8445,6 +8445,145 @@ expects exit 1 and "WRITEUP.md differs from a fresh render".
     to the prover's pass at the record's commit". I left the wording, as the phrase only sets
     the order in which faults are proven, and the next pass is given its order by a list.
 
+### Commit ids written before the rewrite (R13)
+
+2026-12-08. I rewrote this repository's history: the working branch `jb-build` on 3 December
+2026 and again on 5 December 2026, and `main` on 5 December 2026, so that every commit's author
+and committer carry the hosting service's no-reply address. Nothing else changed. Paired by
+position, each of `jb-build`'s 905 commits has the tree, the author's name, the author and
+committer dates and the message it had before, 905 of 905. Every commit's id changed with it, so
+an id written into a tracked file before then names a commit of the earlier history, which a
+clone of this history does not hold. Every such id stays as it was written.
+`scripts/commit_ids.csv`, the map, gives for each earlier commit a tracked file cites the commit
+of this history with the same tree, and each script of a check or a render that hands a stored id
+to git now resolves it through `scripts/commit_ids.py` first.
+
+- **What failed in CI at `7880c813e`.** CI's run 47541936525 at the rewritten head failed four
+  steps of both "repo" jobs, each because a results file names a commit of the earlier history.
+  The results files name four: the measured commit, `ede0176b10bb`; G-3's, `8616263b7561`; the
+  proof record's source commit, `5a810a275d1a`; and the replaced comparison run's,
+  `67ae574f5666`. `check-ties` gave "32 files: 0 same, 1 pinned, 0 differs, 0 no commit, 0 no
+  kind, 31 refused, 0 unjudged": 26 files refused for `ede0176b10bb`, four for `8616263b7561`
+  and the proof record for `5a810a275d1a`, each "is in no commit of this checkout's full
+  history"; the kept Linux day, pinned at `67ae574f5666`, is pinned and not judged, so it was not
+  refused. `render-check` exited 2 at G-3's validator, "fuzz-g3-8616263b7561.json: 8616263b7561
+  is in no commit of this checkout's full history". `writeup-check` exited 1 with the essay's two
+  commit tokens waiting for git history, "waiting, by kind of file: history (git) 2", as `git
+  diff` of `ede0176b10bb` and `8616263b7561` named nothing. `py-scripts` failed two tests of
+  `tests/scripts/test_check_sh.py`, `test_render_check_names_how_the_g3_file_is_tied` and
+  `test_the_results_validators_pass_under_the_hosted_runners_user_name`, which run check.sh's
+  `render-check` on this tree and failed with it. A clone of this history alone gave the same
+  four. In a clone of my own checkout, whose other branches still reach the earlier commits,
+  `render-check` and `writeup-check` passed: `check_fuzz.py` asked git only whether it held the
+  commit, and `render_writeup.py`'s `git diff` takes any commit git holds, so a
+  check passed on objects merely in the store, which CI's clone did not hold
+  ([R13-1 to R13-5](REVIEW.md#the-rewrites-commit-ids-r13)).
+- **The map.** A header, `cited_id,commit,tree`, then one row an earlier commit, sorted by the
+  first column: the id in the longest form the files carry, 7 to 40 hex digits; the full id of
+  this history's commit; that commit's tree. Ids and trees only. I built it mechanically, by a
+  script kept outside the repository, as it reads the earlier history's objects, which my own
+  checkout still holds. It takes every whole hex word of 7 to 40 characters in every tracked
+  text file, 37,397 distinct words in 1,078 files. A word cites an earlier commit where it is a
+  prefix of exactly one object of that store and the object is a commit not in this history:
+  515 earlier commits are cited so, and one further word, `1887322`, which prefixes an earlier
+  commit, is a measured number in `results/bench/Linux-simd_kernel-ede0176b10bb.json`, not a
+  citation. 499 are on the earlier `jb-build` line, and each gets the commit of this history at
+  the same position, whose tree is the same. One, reached by no branch of my checkout, has
+  exactly one commit of this history with its tree, and gets that commit. 15 get no row, as no
+  commit of this history has their tree. Four are reached by another branch of my checkout:
+  `1396e7f`, `38b95d5`, `e8c04c7` and `f552e89`, all cited in this file. Eleven are reached by
+  no branch: `0be69f3`, `4000712`, `44b6d5e`, `6526b24`, `6648ab9`, `7fde040`, `9fdf7da`,
+  `a0d4fd5`, `a8720e6` and `c5140a3`, cited in docs/REVIEW.md, and `ad702b8`, cited in this
+  file. They stay as written, naming commits of the earlier history only. The map has 500
+  rows, whose ids run to 7 digits in 488, 12 in 8 and 40 in 4.
+- **What a clone can verify.** A clone of this history alone can verify that each row's commit
+  is HEAD or an ancestor of HEAD and has the row's tree, and `check-ties` does. It cannot verify
+  that the earlier commit had that tree: that is the earlier history's to show.
+- **The resolver.** `scripts/commit_ids.py` resolves a cited id to a commit only where it names
+  HEAD or an ancestor of HEAD, or is a form of exactly one row, the row's id or a prefix of it,
+  whose commit is HEAD or an ancestor of HEAD with the row's tree; a row wins over the history
+  for a form it matches. It refuses anything else with its reason: a form of two rows, a row
+  whose commit is outside the history or has another tree, and a commit merely in the store, on
+  another branch or left by the rewrite. `check_ties.py` resolves each results file's commit and
+  each pin's before it asks git, and names the id as the file carries it. `render_results.py`
+  runs `scripts/check_fuzz.py`, unchanged, through `scripts/check_fuzz_resolved.py`, which hands
+  its git calls the resolved commit and answers one the resolver refuses as git answers for a
+  commit it does not hold, so `check_fuzz.py` prints its own refusal. `render_writeup.py`
+  resolves the two commits it compares. In a shallow clone, a commit the clone lacks or cuts
+  short of is not judged, as before; in an exported tree only the map's form is held.
+- **The check.** `check-ties` holds the map in its own step: well formed; every row's commit in
+  HEAD's history with the row's tree; every row's id standing as a whole word in a tracked file
+  other than the map, so no row is there that nothing cites; and no hex word of a tracked text
+  file, and no row's id, a form of two rows. Where an id must resolve, each that does not is a
+  line of its own: a commit key's value in a results file, the id in a results file's name, the
+  id in a name a pin gives, and every hex word of 7 to 40 characters with a letter and a digit, not
+  after `0x`, in the tracked text files under `scripts/`, `tests/`, `faults/`, `.github/`,
+  `compare/`, `fuzz/`, `bench/`, `src/`, `include/` and `cmake/`, but the Markdown, the map and
+  a patch's `index` lines. 21 words there are no commit of this repository, and `check_ties.py`'s
+  `NOT_IDS` lists each with its reason: made-up commits in fixtures, other projects' commits,
+  pinned in the workflow and the build or quoted in a fixture, blob ids inside a patch's patch,
+  a byte count, an entity tag and a column file's text. An entry no scanned file holds fails.
+- **Ids in digits alone, and prose.** An id written in digits alone, or a hex word in prose,
+  cannot be told from a number or a word in a clone of this history, so the scan does not take
+  them. They are held by their rows only: a row's id must be cited, and a form of two rows fails.
+- **What does not resolve through the map.** Four scripts run by hand, each tied to or measured
+  by results files, are left as they are. `compare/run.py` records this checkout's HEAD as its
+  run's commit and holds the slice results file it reads to that commit, as text.
+  `scripts/fuzz_results.py` hands git the two commits it is given, `git diff --name-only`, to
+  compare the fuzzed code between two runs, so an id of the earlier history fails there.
+  `scripts/gate_results.py` and `scripts/diag_summary.py` hold the commit in their runs' own
+  records to the one given with `--commit`, as text.
+- **Review R9-5.** `check_ties.py --repo .` refused a `.git` git cannot read with an empty name.
+  It now names the tree by the folder its path resolves to, there and where it refuses a folder
+  inside a checkout. I had left it as cosmetic while a change to a script would move what the
+  proof record measures; this repair moves it anyway.
+- **Faults.** Twelve faults show the new checks failing, `ids-row-commit-not-in-history`,
+  `ids-row-tree-false`, `ids-row-uncited`, `ids-form-of-two-rows`,
+  `ids-results-commit-unresolved`, `ids-script-word-unlisted`, `ids-resolver-tree-unchecked`,
+  `ids-resolver-store-object-accepted`, `ties-commit-unresolved`, `render-fuzz-entry-bypassed`,
+  `writeup-commit-unresolved` and `ties-repo-dot-unnamed`. `check-ties` fails on the proof
+  record alone until it is proven again, so no fault judged on it has a passing baseline; the
+  six faults of the map and its ids are judged on `py-scripts`, by the tests that read this
+  tree, and the fuzz entry's and the essay's on `render-check` and `writeup-check`. Seven
+  patches whose context these changes moved are made again with the same change:
+  `ties-missing-commit-passes`, `ties-non-ancestor-passes`, `ties-refused-exits-0`,
+  `ties-stray-pin-accepted`, `ties-unreadable-git-dir-unjudged`, `ties-unread-git-dir-unnamed`
+  and `ties-subfolder-unjudged`. Shown by hand at `1206cca`, in clones under `build/` through
+  `prove_checks.py --only`, each of the twelve gave "baseline True" and PROVEN, and
+  `control-comment-only` UNDETECTED; `ties-measured-code-changed` gave BASELINE FAILED, as
+  `check-ties` fails on the proof record. The record itself is not written here.
+- **Three faults the new checks hid.** Run against the test each names, three existing faults
+  went unseen from `85071f3` to `fc54c34`, as the new rules refused first what the tests were
+  made to catch. `ties-stray-pin-accepted` and `ties-pin-any-listed-name`: the test's second G-3
+  file was named by an id with no row, so its name was refused before its pin's line; it is now
+  named by a commit of the test's own history, and that word leaves `NOT_IDS`.
+  `ties-git-error-passes`: the missing commit was refused by the list of HEAD's history before any
+  git call of the check; the test now first removes that commit's tree, which `git log` of the
+  file reads and the list does not, then the commit (`eade381`). The three are caught again as
+  at `7880c813e`, each PROVEN by hand at `1206cca`. That run of each fault against the test
+  class its expected string names, at `7880c813e` and at `fc54c34`, reported two others unseen,
+  `headline-value-mark-dropped` and `writeup-sub-operands-swapped`; each fails its test when run
+  alone at both commits, and the prover gave both PROVEN on the whole step at `1206cca`.
+- **Pages rendered again.** The twelve faults raise the count of listed faults README.md and
+  WRITEUP.md print from 716 to 728, and the README's count of faults with no run in the record
+  from 617 to 629. `render_results.py` and `render_writeup.py` wrote both pages, and nothing else
+  on them moved (`1206cca`).
+- **Commits that fail a check, this pass.** At `8301cef` and `85071f3`, `render-check`,
+  `writeup-check` and the two tests of `tests/scripts/test_check_sh.py` fail as at `7880c813e`,
+  and at `8301cef` `check-ties` refuses 31 files as there; at `7eac9d6` `writeup-check` still
+  fails, until `282f99b`. At `27d7346`, `fc54c34` and `eade381`, which list the new faults,
+  README.md and WRITEUP.md still count 716, so `render-check` and `writeup-check` fail, and
+  `py-scripts` with seven failures in six tests, until `1206cca` renders them. Every patch
+  under `faults/` applies at each of this pass's commits, and `check_hygiene.py` passes at each.
+- **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
+  commit, 0 no kind, 0 refused, 0 unjudged": the one that differs is `results/check-proofs.json`,
+  whose kind takes the whole tree, so every change here moves it, and it waits for the record to
+  be proven again at this code; how that file is judged is not changed here. `render-check`
+  gives "tied: nothing fuzzed changed since 8616263b7561" and `writeup-check` "WRITEUP.md is
+  current: 365 tokens, 4,060 words", and a clone of my own checkout, which also holds the earlier
+  commits, gives the same verdicts, line for line. No results file or measured source changed,
+  and the generated pages only in their count of listed faults.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
