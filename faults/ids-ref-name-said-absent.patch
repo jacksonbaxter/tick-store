@@ -1,0 +1,13 @@
+diff --git a/scripts/commit_ids.py b/scripts/commit_ids.py
+index 3a724bf..da44550 100644
+--- a/scripts/commit_ids.py
++++ b/scripts/commit_ids.py
+@@ -250,7 +250,7 @@ class Resolver:
+             held = row.commit if state in (OUTSIDE, REFUSED) else None
+             return Answer(form, state, held=held, row=row, reason=why, note=f"; {why}")
+         full = self.held([form])[form]
+-        if full is None and form in self.named_refs:
++        if full is None and form in self.named_refs and False:
+             return Answer(form, ABSENT, reason="is the name of a ref here, which git reads before "
+                                                "an id, and a ref's name is not taken for an id; "
+                                                f"it has no row of {MAP}")

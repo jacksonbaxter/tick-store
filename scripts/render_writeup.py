@@ -2783,6 +2783,10 @@ def main(argv=None):
         print(f"render_writeup: {page_name} exists, and {len(rendered.waiting)} of its tokens have "
               f"no results file: {names}", file=sys.stderr)
         print(f"render_writeup: {waiting_lines(rendered)[1]}", file=sys.stderr)
+        # What each waits on, with the reason where one is known: a commit the resolver
+        # refused waits on history with the resolver's own words.
+        for name in sorted(rendered.waiting)[:8]:
+            print(f"render_writeup: {name} {rendered.states[name]}", file=sys.stderr)
         return EXIT_STALE
     problem = final_problem(rendered)
     if problem:

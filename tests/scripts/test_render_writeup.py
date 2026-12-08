@@ -782,6 +782,20 @@ class Commits(Tree):
         self.assertEqual(rendered.waiting.get("commit_exceptions"), RENDER.HISTORY)
         self.assertIn("a failure for the test", rendered.states["commit_exceptions"])
 
+    def test_a_refused_commit_s_reason_reaches_the_check(self):
+        # The page exists, and the later file now names an earlier id with no row: the check
+        # says what the token waits on, with the resolver's reason.
+        self.later(self.EXCEPTION)
+        self.history("docs/NOTES.md")
+        self.renders()
+        earlier = hashlib.sha256(b"an earlier commit with no row").hexdigest()[:40]
+        self.write(self.LATER, json.dumps({"header": {"commit": earlier}, "runs": 7}))
+        done = self.run_script("--check")
+        self.assertEqual(done.returncode, RENDER.EXIT_STALE, done.stdout + done.stderr)
+        self.assertIn(f"render_writeup: commit_exceptions waits on history (git): "
+                      f"{earlier[:12]} names no commit this checkout holds, and no row",
+                      done.stderr)
+
     def test_an_exception_at_a_commit_merely_in_the_store_waits(self):
         # A commit reached by no ref, with the later commit's very tree: git would compare it,
         # and a fresh clone would not hold it, so it is no commit of this history.

@@ -195,6 +195,25 @@ class EntryTest(unittest.TestCase):
                         ("--cmake", str(self.cmake), "--repo", str(self.repo)), echo=True)
                 self.assertEqual(code, expected, out.getvalue() + err.getvalue())
 
+    def test_a_shallow_clone_names_the_reason_of_a_refusal(self):
+        # A row with a false tree is no want of history: in a shallow clone, too, the resolver's
+        # reason is printed beside check_fuzz.py's own words, whose exit stands.
+        (self.repo / "docs/NOTES.md").write_text("# Notes\nlater\n", encoding="utf-8")
+        git(self.repo, "commit", "-q", "-am", "later")
+        shallow = self.dir / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow)],
+                       check=True, capture_output=True)
+        head = git(shallow, "rev-parse", "HEAD")
+        (shallow / commit_ids.MAP).write_text(
+            f"{commit_ids.HEADER}\n{EARLIER},{head},{self.tree}\n", encoding="utf-8")
+        done = self.run_with(ENTRY, EARLIER, shallow)
+        alone = self.run_with(CHECK_FUZZ, EARLIER, shallow)
+        self.assertEqual(done.returncode, alone.returncode, done.stderr)
+        self.assertEqual(done.returncode, check_fuzz.EXIT_UNJUDGED, done.stdout + done.stderr)
+        self.assertIn(f"check_fuzz_resolved: {EARLIER[:12]} its row, scripts/commit_ids.csv:2, "
+                      f"names {head[:12]}, whose tree is ", done.stderr)
+        self.assertIn(f"not the row's {self.tree[:12]}", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

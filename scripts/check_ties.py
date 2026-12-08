@@ -100,7 +100,12 @@ follow 0x in the tracked text files under STRICT_FOLDERS, but *.md files, the ma
 index lines. A word there that is no id is listed in NOT_IDS with its reason, and an entry no
 scanned file but this one holds is refused. An id written in digits alone, or a word in prose,
 cannot be told from a number or a word in a clone of this history, so those are held by their
-rows only. In a shallow clone, a row or a word whose commit the clone lacks is not judged.
+rows only. Nor does the scan hold, in those folders, an id glued to a letter or a digit before
+or after it, which is no whole hex word; an id in upper case; an id of the letters a to f
+alone; or an id in a tracked file's name, since it reads the files' text and not their names.
+Those too are held by their rows only. In a shallow clone, a row or a word whose commit the
+clone lacks is not judged. A checkout with no map at all, where any id is refused, says so in a
+line of its own.
 
 Where git has no history to compare with, a tree exported with git archive as a sync to the
 Linux host makes, with no .git of its own and in no checkout that tracks it, it judges no file's
@@ -1254,10 +1259,17 @@ def main(argv=None):
         stream = sys.stdout if verdict.outcome in ("same", "pinned") else sys.stderr
         for line in verdict.lines:
             print(f"{name}: {line}", file=stream)
+    # A checkout with no map at all: each id of the earlier history above was refused for it.
+    no_map = bool(history and resolver_of(args.repo).missing
+                  and (refused_ids or counts.get("refused")))
+    if no_map:
+        print(f"check_ties: {commit_ids.MAP} is missing: an id of the earlier history resolves "
+              "only through its row there, so each such id is refused; restore the map",
+              file=sys.stderr)
     order = ("same", "pinned", "differs", "no commit", "no kind", "refused", "unjudged")
     print(f"check_ties: {len(files)} files: " + ", ".join(
         f"{counts.get(outcome, 0)} {outcome}" for outcome in order))
-    if refused_pins or refused_ids or any(counts.get(outcome) for outcome in ERRORS):
+    if no_map or refused_pins or refused_ids or any(counts.get(outcome) for outcome in ERRORS):
         return EXIT_REFUSED
     if counts.get("unjudged") or waiting_ids:
         if not history:

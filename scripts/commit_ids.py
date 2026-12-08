@@ -29,7 +29,8 @@ What a clone of this history alone can verify is that each row's commit is in HE
 and has the row's tree; that the earlier commit had that tree is the earlier history's to show.
 
 An answer's state says which: RESOLVED; ABSENT, where no commit this checkout holds is named,
-directly or through the row; OUTSIDE, where the commit named is held but is not in HEAD's
+directly or through the row, or the form is the name of a ref, which git reads before an id and
+which is not taken for one; OUTSIDE, where the commit named is held but is not in HEAD's
 history; REFUSED, for every other reason. A shallow clone may lack a commit or cut HEAD's
 history short of it, so callers take ABSENT and OUTSIDE there as not judged, as they did before
 the map. A git command that fails raises GitFailed, an OSError naming the command.
@@ -143,16 +144,20 @@ class Resolver:
 
     def __init__(self, repo):
         self.repo = Path(repo)
+        # True where the checkout has no map at all, which a caller names as such.
+        self.missing = False
         try:
             self.rows, self.problems = parse((self.repo / MAP).read_text(encoding="utf-8"))
         except FileNotFoundError:
             self.rows, self.problems = parse(None)
+            self.missing = True
         except (OSError, UnicodeDecodeError) as error:
             self.rows, self.problems = [], [f"{MAP} cannot be read: {error}"]
         self._firsts = [row.cited_id for row in self.rows]
         self._history = None
         self._sorted_history = None
         self._held = {}
+        self.named_refs = set()
 
     def history(self):
         """Every commit that is HEAD or an ancestor of HEAD, with its tree, as this clone holds
@@ -164,16 +169,20 @@ class Resolver:
 
     def held(self, forms):
         """The full id of the commit each form names in this checkout's store, or None: git's
-        own reading of `<form>^{commit}`, a commit its prefix names alone or a tag peeled to
-        one. A ref that happens to share the form's name is not taken for it."""
+        reading of `<form>^{commit}` where it is a commit whose own id starts with the form, so
+        a commit its prefix names alone. Where git reads the form as the name of a ref, a branch
+        or a tag, which it reads before an id, its answer is a commit of another id, and that
+        name is not taken for an id: None, and the form is kept in `named_refs`."""
         wanted = [form for form in dict.fromkeys(forms) if form not in self._held]
         if wanted:
             listed = git(self.repo, "cat-file", "--batch-check=%(objectname) %(objecttype)",
                          data="".join(f"{form}^{{commit}}\n" for form in wanted))
             for form, line in zip(wanted, listed.splitlines()):
                 found = line.split()
-                self._held[form] = (found[0] if len(found) == 2 and found[1] == "commit"
-                                    and found[0].startswith(form) else None)
+                commit = len(found) == 2 and found[1] == "commit"
+                self._held[form] = found[0] if commit and found[0].startswith(form) else None
+                if commit and not found[0].startswith(form):
+                    self.named_refs.add(form)
         return {form: self._held[form] for form in forms}
 
     def history_commit_of(self, row):
@@ -241,6 +250,10 @@ class Resolver:
             held = row.commit if state in (OUTSIDE, REFUSED) else None
             return Answer(form, state, held=held, row=row, reason=why, note=f"; {why}")
         full = self.held([form])[form]
+        if full is None and form in self.named_refs:
+            return Answer(form, ABSENT, reason="is the name of a ref here, which git reads before "
+                                               "an id, and a ref's name is not taken for an id; "
+                                               f"it has no row of {MAP}")
         if full is None:
             return Answer(form, ABSENT, reason=f"names no commit this checkout holds, and no row "
                                                f"of {MAP}")

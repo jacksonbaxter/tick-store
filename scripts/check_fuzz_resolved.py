@@ -13,9 +13,11 @@ git as the commit scripts/commit_ids.py resolves it to, a commit of HEAD's histo
 the one row of scripts/commit_ids.csv it is a form of, that row's commit. Where the resolver
 refuses, git's answer is a failure, exit 128 with the resolver's reason, as git answers for a
 commit it does not hold, so check_fuzz.py prints its own refusal, or in a shallow clone its own
-words for a file it cannot judge; the resolver's reason is printed beside it, but in a shallow
-clone. Every other git call goes through unchanged, and what check_fuzz.py prints names the id as
-the file carries it.
+words for a file it cannot judge; the resolver's reason is printed beside it, in a shallow clone
+only where the resolver refused (a form of two rows, a row with a false tree), which no want of
+history explains: there check_fuzz.py's exit, that of a file it cannot judge, stands. Every other
+git call goes through unchanged, and what check_fuzz.py prints names the id as the file carries
+it.
 
 Standard library only. tests/scripts/test_check_fuzz_resolved.py shows it on repositories of its
 own, a commit merely in the store among them.
@@ -54,7 +56,11 @@ def resolving(git):
                                                    f"fatal: {error}\n")
             if answer.commit is None:
                 shallow = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip()
-                if shallow == "false" and answer.form not in told:
+                # A shallow clone may merely lack what an ABSENT or OUTSIDE answer names, which
+                # check_fuzz.py's own words say; a refusal is no want of history, so its reason
+                # is printed there too.
+                said = shallow == "false" or answer.state == commit_ids.REFUSED
+                if said and answer.form not in told:
                     told.add(answer.form)
                     print(f"check_fuzz_resolved: {answer.form[:12]} {answer.reason}",
                           file=sys.stderr)

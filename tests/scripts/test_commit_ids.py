@@ -230,6 +230,19 @@ class Resolve(FixtureTest):
         answer = self.repo.resolve(name)
         self.assertEqual((answer.state, answer.commit), (commit_ids.ABSENT, None))
 
+    def test_a_ref_named_like_a_held_commit_s_id_is_named_as_a_ref(self):
+        # git reads the branch before the id, so its answer is the branch's commit; the reason
+        # says the form is a ref's name, not that no commit this checkout holds has that id.
+        name = self.repo.code[:12]
+        git(self.root, "branch", name, self.repo.head)
+        answer = self.repo.resolve(name)
+        self.assertEqual((answer.state, answer.commit), (commit_ids.ABSENT, None))
+        self.assertIn("is the name of a ref here, which git reads before an id, and a ref's "
+                      "name is not taken for an id", answer.reason)
+        self.assertNotIn("names no commit this checkout holds", answer.reason)
+        # A form no ref is named resolves as ever.
+        self.assertEqual(self.repo.resolve(self.repo.code[:11]).commit, self.repo.code)
+
     def test_a_map_that_is_not_well_formed_resolves_nothing(self):
         write(self.root, commit_ids.MAP, "cited,commit,tree\n")
         answer = self.repo.resolve(self.repo.code)
@@ -392,6 +405,18 @@ class Check(FixtureTest):
                       f"HEAD's history, which the row would send to {later[:12]}: a row is for "
                       "an id of the earlier history alone", err)
         self.assertIn("census-10302019.json: ok", out)
+
+    def test_a_missing_map_is_named(self):
+        code, out, err = self.run_check()
+        self.assertEqual(code, check_ties.EXIT_OK, err)
+        self.assertNotIn("is missing", err)
+        git(self.root, "rm", "-q", commit_ids.MAP)
+        self.repo.commit("no map")
+        code, out, err = self.run_check(commit=False)
+        self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+        self.assertIn(f"census-10302019.json: {self.earlier[:12]} is in no commit", err)
+        self.assertIn("check_ties: scripts/commit_ids.csv is missing: an id of the earlier "
+                      "history resolves only through its row there", err)
 
     def test_a_row_s_id_that_is_a_form_of_another_s_fails(self):
         self.rows.append((self.earlier[:12], self.repo.code, self.repo.tree))

@@ -3208,6 +3208,20 @@ FAULTS = (
     Fault("writeup-resolver-error-passes", "py-scripts", "render_writeup.py hands git a commit "
           "as the file names it when the resolver's git command fails", CHECK_FAILED,
           "FAIL: test_a_resolver_that_fails_leaves_the_commits_waiting (__main__.Commits"),
+    # What a caller is told: the resolver's reason in a shallow clone, a ref's name said to be
+    # one, a missing map named, and the reason a token of the essay waits.
+    Fault("render-entry-shallow-reason-hidden", "py-scripts", "check_fuzz_resolved.py, in a "
+          "shallow clone, hides the reason the resolver refused a commit", CHECK_FAILED,
+          "FAIL: test_a_shallow_clone_names_the_reason_of_a_refusal (__main__.EntryTest"),
+    Fault("ids-ref-name-said-absent", "py-scripts", "commit_ids.py says a form that is a ref's "
+          "name names no commit this checkout holds, though one has that id", CHECK_FAILED,
+          "FAIL: test_a_ref_named_like_a_held_commit_s_id_is_named_as_a_ref (__main__.Resolve"),
+    Fault("ties-missing-map-unnamed", "py-scripts", "check_ties.py does not name a missing map, "
+          "only the ids it leaves unresolved", CHECK_FAILED,
+          "FAIL: test_a_missing_map_is_named (__main__.Check"),
+    Fault("writeup-wait-reason-hidden", "py-scripts", "render_writeup.py's check drops why each "
+          "token waits, the resolver's reason among them", CHECK_FAILED,
+          "FAIL: test_a_refused_commit_s_reason_reaches_the_check (__main__.Commits"),
     # The essay's render, scripts/render_writeup.py, and its step.
     Fault("writeup-typed-number-unchecked", "py-scripts", "render_writeup.py lets a number typed "
           "in the essay's template through", CHECK_FAILED,
