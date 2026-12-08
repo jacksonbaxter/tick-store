@@ -888,6 +888,22 @@ class GitErrors(TieTest):
         self.assertIn("check_ties: cannot judge: copy holds a .git that git does not read",
                       result.err)
 
+    def test_the_tree_given_as_repo_dot_is_named_by_its_folder(self):
+        # Review R9-5: `--repo .` gave the refusal an empty name, "cannot judge:  holds a .git".
+        copy = self.copy()
+        (copy / ".git" / "HEAD").write_text("garbage\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", "."], cwd=copy,
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, check_ties.EXIT_REFUSED, done.stdout + done.stderr)
+        self.assertIn("check_ties: cannot judge: copy holds a .git that git does not read",
+                      done.stderr)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", ".", "--results",
+                               ".", "--pins", str(REPO / PINS)], cwd=REPO / "results",
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, check_ties.EXIT_REFUSED, done.stdout + done.stderr)
+        self.assertIn("check_ties: cannot judge: results is a folder inside the checkout repo",
+                      done.stderr)
+
     def test_a_git_dir_git_cannot_read_in_no_checkout_is_refused_alike(self):
         # Review R7-5: in a folder no checkout holds, as an exported tree on the Linux host,
         # git finds no repository above the one it cannot read and exits 128; that is the same

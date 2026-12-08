@@ -548,17 +548,19 @@ def history_of(repo):
     of its own, and in no checkout that tracks files in it, as a tree exported with git archive
     is. Anything else is a Refusal: a .git git cannot read, or a folder inside a checkout."""
     repo = Path(repo)
+    # The tree's own folder name: `--repo .` has none of its own (review R9-5).
+    name = repo.resolve().name
     if (repo / ".git").exists():
         # git passes over a .git it cannot read and looks in the folders above: it finds the
         # checkout around the tree, or, in a folder no checkout holds, none (review R7-5).
         top = run_git(repo, "rev-parse", "--show-toplevel", ok=(0, 128))
         if top.returncode != 0:
             said = top.stderr.strip().replace("\n", "; ") or "nothing on stderr"
-            raise Refusal(f"{repo.name} holds a .git that git does not read as its own "
+            raise Refusal(f"{name} holds a .git that git does not read as its own "
                           f"repository: git rev-parse --show-toplevel exited 128: {said}")
         top = top.stdout.strip()
         if Path(top).resolve() != repo.resolve():
-            raise Refusal(f"{repo.name} holds a .git that git does not read as its own "
+            raise Refusal(f"{name} holds a .git that git does not read as its own "
                           f"repository: git rev-parse --show-toplevel gives {top}")
         return True
     try:
@@ -570,7 +572,7 @@ def history_of(repo):
     top = Path(top.stdout.strip())
     inside = repo.resolve().relative_to(top.resolve()).as_posix()
     if run_git(top, "ls-files", "--", inside).stdout.strip():
-        raise Refusal(f"{repo.name} is a folder inside the checkout {top.name}, which tracks "
+        raise Refusal(f"{name} is a folder inside the checkout {top.name}, which tracks "
                       "files in it, not a checkout's top: give the checkout's top as --repo")
     return False
 

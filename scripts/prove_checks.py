@@ -3036,6 +3036,10 @@ FAULTS = (
     Fault("ties-unreadable-git-dir-unjudged", "py-scripts", "check_ties.py takes a .git that "
           "git cannot read as a tree with no history, a skip", CHECK_FAILED,
           "FAIL: test_a_git_dir_git_cannot_read_is_refused (__main__.GitErrors"),
+    # Review R9-5: `--repo .` names the tree by the folder it resolves to.
+    Fault("ties-repo-dot-unnamed", "py-scripts", "check_ties.py, given --repo . for a tree whose "
+          ".git git cannot read, names it by the empty name of the path as given", CHECK_FAILED,
+          "FAIL: test_the_tree_given_as_repo_dot_is_named_by_its_folder (__main__.GitErrors"),
     Fault("ties-subfolder-unjudged", "py-scripts", "check_ties.py takes a --repo that is a "
           "folder inside a checkout as a tree with no history, a skip", CHECK_FAILED,
           "FAIL: test_a_folder_inside_a_checkout_is_refused (__main__.GitErrors"),
