@@ -27,7 +27,10 @@ of every file HEAD's tree holds outside NOT_CODE (prose, the faults, this script
 summaries), so two commits with the same tree have the same key, and a new id alone voids no
 proof. Each entry is kept besides by a fingerprint of the fault itself: its fields and patch,
 the code of its mutation and of this script's verdict path, the committed content of each file
-its patch edits and of each file its mutation's code names by its whole path, prose included.
+its patch edits, and of each tracked file whose whole path stands as a string literal with no
+space in the code of its mutation or of a function of this script that code reaches, prose
+included. A file a mutation reaches through a module constant, as the map through COMMIT_MAP,
+or finds by a pattern, adds no content to it; the map is held by the content key instead.
 The record also names source_commit, the last commit that changed a keyed file, for the reader.
 Raw logs go to --raw-logs or CHECK_PROOF_LOGS, by default build/fault-proofs/logs. The
 toolchain comes from the environment.
@@ -3170,6 +3173,21 @@ FAULTS = (
     Fault("ties-proofs-old-schema-passes", "py-scripts", "check_ties.py passes a proof record "
           "of the old schema, kept by its commit and holding no content key", CHECK_FAILED,
           "FAIL: test_a_record_of_the_old_schema_differs (__main__.ProofsByContent"),
+    # The content key's entry end, its git failures and check-ties' reading of it: rules no
+    # test held when each was taken out alone.
+    Fault("prover-key-entry-end-dropped", "py-scripts", "the content key leaves out the NUL that "
+          "ends each entry, so a file whose name holds another entry's text keys as two files",
+          CHECK_FAILED, "FAIL: test_each_entry_s_end_keeps_two_trees_apart (__main__.ContentKey"),
+    Fault("prover-key-git-failure-unraised", "py-scripts", "keyed_files takes what a failed git "
+          "command printed as the list of keyed files, so a failure keys as the hash of nothing",
+          CHECK_FAILED, "FAIL: test_a_git_failure_is_raised_not_keyed_as_nothing "
+          "(__main__.ContentKey"),
+    Fault("ties-proofs-key-error-unrefused", "py-scripts", "check_ties.py lets the error of a "
+          "content key git cannot read escape, a traceback, not a refusal", CHECK_FAILED,
+          "ERROR: test_a_key_git_cannot_read_is_a_refusal (__main__.ProofsByContent"),
+    Fault("ties-proofs-commit-decides", "py-scripts", "check_ties.py compares the code with the "
+          "commit a record kept by content names, so that commit decides again", CHECK_FAILED,
+          "FAIL: test_the_commit_a_record_names_decides_nothing (__main__.ProofsByContent"),
     # These two are judged by tests that make up their ids. Judged on render-check and
     # writeup-check, against the real files' ids, each verdict hung on what the store of the
     # checkout the prover clones held beside this history: where a branch reaching the earlier
@@ -3543,9 +3561,11 @@ FAULTS = (
 def fingerprint(fault, blob_of=None):
     """Changes when the fault does, so an edited fault cannot keep an old verdict: its fields,
     its patch, the code of its mutation and of this script's verdict path, and the committed
-    content of each file its patch edits and of each file its mutation's code names by its whole
-    path in a string constant; a mutation that finds its file by a pattern holds no file's
-    content (review R12-1). Prose and this script are outside the content key, so a fault's own
+    content of each file its patch edits and of each tracked file whose whole path stands as a
+    string literal with no space in the code of its mutation or of a function of this script
+    that code reaches, as code_of takes them (review R12-1). A file the mutation reaches through
+    a module constant, as the map through COMMIT_MAP, or finds by a pattern adds no content
+    here; the map is a keyed file, held by the content key instead. Prose and this script are outside the content key, so a fault's own
     key must hold what of them made its verdict (review E-5): its judging,
     whether it is tolerated or a control (review RP-11), and the gate in main that keeps a
     stored verdict rather than proving it again (review RP-12)."""

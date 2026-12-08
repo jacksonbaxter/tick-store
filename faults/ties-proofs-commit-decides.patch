@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index d9899c2..57181e1 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -685,7 +685,7 @@ def measured_changes(repo, commit, kind):
+     """What the kind measures that differs between the commit and the tree. A kind kept by
+     content is judged by its key and against HEAD (key_problems), never against the commit it
+     names, which is held in the history as every other and decides nothing."""
+-    if kind.content_key is not None:
++    if False:
+         return []
+     return (changed_paths(repo, commit, pathspecs(kind.measured, kind.excluded))
+             + changed_members(repo, commit, kind.pin_members))

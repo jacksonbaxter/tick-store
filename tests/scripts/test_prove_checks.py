@@ -412,6 +412,31 @@ class ContentKey(unittest.TestCase):
         self.assertEqual(scratch_git(self.root, "rev-parse", "HEAD"), other)
         self.assertEqual(prove.load_results(self.key()), {FAULT.id: entry})
 
+    def test_each_entry_s_end_keeps_two_trees_apart(self):
+        # Without the NUL that ends each entry, the files x and y and the one file named
+        # "x100644 <y's blob> y", holding x's bytes, run together into the same bytes.
+        y_blob = subprocess.run(["git", "hash-object", "--stdin"], input="Y\n", text=True,
+                                capture_output=True, check=True).stdout.strip()
+        trees = []
+        for name, files in (("apart", {"x": "X\n", "y": "Y\n"}),
+                            ("together", {f"x100644 {y_blob} y": "X\n"})):
+            root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+            self.addCleanup(shutil.rmtree, root)
+            scratch_git(root, "init", "-q")
+            for path, text in files.items():
+                scratch_write(root, path, text)
+            scratch_git(root, "add", "-A")
+            scratch_git(root, "commit", "-q", "-m", name)
+            trees.append(root)
+        self.assertEqual([len(prove.keyed_files(root)) for root in trees], [2, 1])
+        self.assertNotEqual(prove.content_key(trees[0]), prove.content_key(trees[1]))
+
+    def test_a_git_failure_is_raised_not_keyed_as_nothing(self):
+        with self.assertRaisesRegex(RuntimeError, "git diff-tree: "):
+            prove.keyed_files(self.root, "no-such-commit")
+        with self.assertRaisesRegex(RuntimeError, "git diff-tree: "):
+            prove.content_key(self.root, "no-such-commit")
+
     def record(self, **fields):
         document = {"schema": prove.SCHEMA, "content_key": self.key(),
                     "source_commit": scratch_git(self.root, "rev-parse", "HEAD")[:12],

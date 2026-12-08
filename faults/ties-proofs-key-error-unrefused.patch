@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index d9899c2..1423de6 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -830,7 +830,7 @@ def key_problems(repo, document, kind, specs):
+     else:
+         try:
+             now = kind.content_key(repo)
+-        except RuntimeError as error:
++        except LookupError as error:
+             raise Refusal(f"cannot read the content key of HEAD's tree: {error}") from None
+         if stored == now:
+             matched = stored

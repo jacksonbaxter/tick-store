@@ -560,6 +560,32 @@ class ProofsByContent(TieTest):
         write(REPO, "faults/new.patch", "new\n")
         self.assertEqual(run_check().code, check_ties.EXIT_OK)
 
+    def test_a_key_git_cannot_read_is_a_refusal(self):
+        def unreadable(repo):
+            raise RuntimeError("git diff-tree: a failure for the test")
+        kinds = tuple(dataclasses.replace(kind, content_key=unreadable)
+                      if kind.content_key is not None else kind for kind in check_ties.KINDS)
+        with mock.patch.object(check_ties, "KINDS", kinds):
+            result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+        self.assertIn("cannot read the content key of HEAD's tree: git diff-tree: a failure for "
+                      "the test", result.said(FILES["proofs"]))
+
+    def test_the_commit_a_record_names_decides_nothing(self):
+        # A record of HEAD's key that names a commit of the history at which keyed content
+        # differs is the same: the commit is for its reader.
+        named = git(REPO, "rev-parse", "HEAD")
+        self.change("scripts/check_results.py")
+        self.commit_proofs(proofs_of(REPO, named))
+        self.assertNotEqual(git(REPO, "diff", "--name-only", named, "HEAD", "--",
+                                "scripts/check_results.py"), "")
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_OK, result.err)
+        self.assertIn(f"ok, made at content key "
+                      f"{prove_checks.short_key(prove_checks.content_key(REPO))}, that of HEAD's "
+                      f"tree, and nothing it keys differs from HEAD; it names {named[:12]}",
+                      result.said(FILES["proofs"]))
+
     def test_the_command_line_gives_the_old_schema_exit_1_and_no_traceback(self):
         self.commit_proofs({"schema": check_ties.OLD_PROOFS_SCHEMA,
                             "source_commit": RESULTS[:12]})
