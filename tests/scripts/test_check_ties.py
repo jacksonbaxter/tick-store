@@ -43,6 +43,7 @@ SCRATCH_ROOT = REPO_ROOT / "build" / "test_check_ties"
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "tests" / "scripts"))
 import check_ties  # noqa: E402
+import prove_checks  # noqa: E402
 import render_results  # noqa: E402
 import store_estimate  # noqa: E402
 import test_store_results as store_fixture  # noqa: E402
@@ -177,9 +178,16 @@ def hold_objects_still(root):
     git(root, "config", "maintenance.auto", "false")
 
 
+def proofs_of(root, commit):
+    """The proofs as prove_checks.py writes them at the tree's HEAD: its schema, the content key
+    of HEAD's tree, and the last commit that changed a keyed file, which it names."""
+    return {"schema": prove_checks.SCHEMA, "content_key": prove_checks.content_key(root),
+            "source_commit": commit[:12]}
+
+
 def make_repo(root):
-    """The code at CODE; the results naming it at RESULTS; the proofs naming RESULTS, the last
-    commit that changed code as prove_checks.py keys it, committed last."""
+    """The code at CODE; the results naming it at RESULTS; the proofs made at RESULTS, the last
+    commit that changed a keyed file, kept by the content key of its tree, committed last."""
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
@@ -199,7 +207,7 @@ def make_repo(root):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "the results")
     results = git(root, "rev-parse", "HEAD")
-    write_json(root, "results/check-proofs.json", {"source_commit": results[:12]})
+    write_json(root, "results/check-proofs.json", proofs_of(root, results))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "the proofs")
     return code, results, git(root, "rev-parse", "HEAD")
@@ -261,19 +269,28 @@ class TieTest(unittest.TestCase):
 
     def assert_same(self, result, kind):
         said = result.said(FILES[kind])
-        if MEASURED.get(kind) == set() and kind not in ASSEMBLED:
+        if kind == "proofs":
+            self.assertIn("ok, made at content key", said, kind)
+        elif MEASURED.get(kind) == set() and kind not in ASSEMBLED:
             self.assertIn("ok, names", said, kind)
         else:
             self.assertIn("ok, nothing it measures changed since", said, kind)
 
     def commit_with_proofs(self, message):
-        """Commits the tree, then the proofs naming that commit, as prove_checks.py keys them,
-        so that only the file under test can untie anything."""
+        """Commits the tree, then the proofs made at that commit, as prove_checks.py writes
+        them, so that only the file under test can untie anything."""
         git(REPO, "add", "-A")
         git(REPO, "commit", "-q", "-m", message)
         head = git(REPO, "rev-parse", "HEAD")
-        write_json(REPO, "results/check-proofs.json", {"source_commit": head[:12]})
+        write_json(REPO, "results/check-proofs.json", proofs_of(REPO, head))
         git(REPO, "commit", "-q", "-am", "the proofs again")
+
+    def assert_proofs_of_another_key(self, result):
+        """The proofs, kept by the content key of HEAD's tree, differ for a committed change of
+        anything they key, which the key cannot name."""
+        said = result.said(FILES["proofs"])
+        self.assertIn("another key, so what it proves changed since", said)
+        self.assertIn("(proofs)", said)
 
     def assert_measured_change(self, result, kind, path):
         said = result.said(FILES[kind])
@@ -323,7 +340,7 @@ class MeasuredChange(TieTest):
                         # A script one kind runs may assemble another: that is the other tier.
                         self.assertNotIn("what it measures changed", said, kind)
                 # The prover's key is all code: every change of code is one.
-                self.assert_measured_change(result, "proofs", FILE_OF[path])
+                self.assert_proofs_of_another_key(result)
 
     def test_a_change_in_the_input_pins_fails_every_kind_on_real_data(self):
         for key in ("days", "slices"):
@@ -430,7 +447,8 @@ class AssembledChange(TieTest):
         self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out + result.err)
         self.assertIn("not judged against what assembled it: commit it first",
                       result.said(FILES["roundtrip"]))
-        self.assert_measured_change(result, "proofs", FILES["roundtrip"])
+        self.assertIn(f"what it keys differs from HEAD, or is not committed: "
+                      f"{FILES['roundtrip']}", result.said(FILES["proofs"]))
 
 
 class ChangeElsewhere(TieTest):
@@ -451,7 +469,7 @@ class ChangeElsewhere(TieTest):
                 self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
                 for kind in MEASURED:
                     self.assert_same(result, kind)
-                self.assert_measured_change(result, "proofs", name)
+                self.assert_proofs_of_another_key(result)
 
     def test_the_g2_planner_does_not_untie_the_round_trip_file(self):
         self.change("scripts/g2_plan.py")
@@ -464,6 +482,92 @@ class ChangeElsewhere(TieTest):
         result = run_check()
         for kind in MEASURED:
             self.assert_same(result, kind)
+
+
+class ProofsByContent(TieTest):
+    """The proofs are the same only as a record of prove_checks.py's schema whose content key is
+    HEAD's tree's, by the prover's own function, with nothing keyed left uncommitted; the commit
+    they name is held in the history, and decides nothing."""
+
+    def commit_proofs(self, document):
+        write_json(REPO, FILES["proofs"], document)
+        git(REPO, "commit", "-q", "-am", "the proofs")
+
+    def test_a_record_made_at_this_tree_is_the_same(self):
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_OK, result.err)
+        self.assertIn(f"ok, made at content key "
+                      f"{prove_checks.short_key(prove_checks.content_key(REPO))}, that of HEAD's "
+                      f"tree, and nothing it keys differs from HEAD; it names {RESULTS[:12]}",
+                      result.said(FILES["proofs"]))
+
+    def test_the_same_tree_under_another_commit_id_is_the_same(self):
+        other = git(REPO, "commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "the same tree")
+        self.assertNotEqual(other, PROOFS)
+        git(REPO, "reset", "-q", "--hard", other)
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_OK, result.err)
+        self.assert_same(result, "proofs")
+
+    def test_a_record_of_the_old_schema_differs(self):
+        # As the prover wrote it before its record was kept by content, at the code it names.
+        self.commit_proofs({"schema": check_ties.OLD_PROOFS_SCHEMA,
+                            "source_commit": prove_checks.source_commit(REPO)})
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+        self.assertIn("check-proofs.json: a record of the old schema tick-store-check-proofs-1, "
+                      "kept by the id of the commit it names, not by the content key of what it "
+                      "proves: prove the checks again at this code (proofs)", result.err)
+        self.assertIn("1 differs", result.out)
+
+    def test_a_record_with_no_key_differs(self):
+        document = proofs_of(REPO, prove_checks.source_commit(REPO))
+        del document["content_key"]
+        self.commit_proofs(document)
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+        self.assertIn("a record with no content key", result.said(FILES["proofs"]))
+        self.commit_proofs(dict(document, content_key="sha256:abc"))
+        self.assertIn("its content_key is 'sha256:abc', not sha256: and 64 hex digits",
+                      run_check().said(FILES["proofs"]))
+
+    def test_a_record_of_another_key_differs_even_at_its_commit(self):
+        # Kept by its commit, as before, it would pass: it names the last commit that changed a
+        # keyed file. Its key is the tree's before that commit.
+        before = prove_checks.content_key(REPO)
+        self.change("scripts/check_results.py")
+        self.commit_proofs(dict(proofs_of(REPO, prove_checks.source_commit(REPO)),
+                                content_key=before))
+        self.assertEqual(json.loads((REPO / FILES["proofs"]).read_text())["source_commit"],
+                         git(REPO, "rev-parse", "HEAD^")[:12])
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+        self.assertIn(f"made at content key {prove_checks.short_key(before)}, and HEAD's tree "
+                      f"gives {prove_checks.short_key(prove_checks.content_key(REPO))}: another "
+                      "key", result.said(FILES["proofs"]))
+
+    def test_a_keyed_file_not_committed_differs_and_is_named(self):
+        self.change("scripts/check_results.py", commit=False)
+        write(REPO, "tests/scripts/test_new.py", "new\n")
+        result = run_check()
+        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+        self.assertIn("what it keys differs from HEAD, or is not committed: "
+                      "scripts/check_results.py, tests/scripts/test_new.py. Commit it, then prove "
+                      "the checks again (proofs)", result.err)
+        # Prose and the faults are not keyed, committed or not.
+        self.restore()
+        self.change("docs/NOTES.md", commit=False)
+        write(REPO, "faults/new.patch", "new\n")
+        self.assertEqual(run_check().code, check_ties.EXIT_OK)
+
+    def test_the_command_line_gives_the_old_schema_exit_1_and_no_traceback(self):
+        self.commit_proofs({"schema": check_ties.OLD_PROOFS_SCHEMA,
+                            "source_commit": RESULTS[:12]})
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--repo", str(REPO)],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, check_ties.EXIT_REFUSED, done.stdout)
+        self.assertIn("a record of the old schema", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
 
 
 def stand_in_pin(test):

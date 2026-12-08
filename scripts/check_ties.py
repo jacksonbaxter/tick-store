@@ -31,6 +31,13 @@ git's tree content:
     data verifies its input against, member by member, so the exemption pins beside them, which
     change nothing that runs, do not count.
 
+The fault proof record, results/check-proofs.json, is kept by content, not by a commit: it is
+the same only if it is of prove_checks.py's schema and its content_key equals the key that
+script's own function computes from HEAD's tree, and no keyed path differs from what HEAD holds
+or is new; otherwise it differs, and the line says which: a record of another schema, no key,
+another key, or the uncommitted paths. Its source_commit is still a commit it names, held as
+every other, but no longer decides whether it is the same: a new id for the same tree would.
+
 What the assembled comparison cannot show. It compares the assembled paths with the last commit
 that wrote the file, so any later commit of the file, by hand or not, a reformat, one field
 edited or a merge resolution, resets the comparison: it trusts that whoever last committed the
@@ -165,7 +172,9 @@ class Kind:
     committed results it copies figures from, as Reads, compared by the fields read with that
     same commit; the data_pins.json members its runs read; what is excluded from the paths,
     and what is left out of them, as (path, reason); and the pins file's key that may declare
-    one."""
+    one. A kind kept by content names the function that gives the content key of a checkout's
+    HEAD and the schema its files hold that key in: its files are judged by the key, and its
+    measured paths, less the excluded, against HEAD for what is not committed."""
     name: str
     files: tuple
     measured: tuple
@@ -175,6 +184,8 @@ class Kind:
     left_out: tuple = ()
     pin: str = None
     reads: tuple = ()
+    content_key: object = None
+    schema: str = None
 
 
 PINS_FILE = "scripts/data_pins.json"
@@ -484,14 +495,15 @@ KINDS = (
                    ("src, include, tools, bench, compare, scripts", "nothing tracked builds, "
                     "runs or writes it, so only the commit it names is held, in HEAD's "
                     "history"), RENDER, PROSE)),
-    # prove_checks.py keys its proofs by the last commit that changed anything outside
+    # prove_checks.py keeps its proofs by the content key of HEAD's tree, every file outside
     # NOT_CODE, and each fault's fingerprint holds what of NOT_CODE made its verdict.
     Kind("proofs", ("check-proofs.json",),
-         measured=((".", "every check and what it checks: prove_checks.py's own key, the last "
-                         "commit that changed anything outside its NOT_CODE"),),
+         measured=((".", "every check and what it checks: the files prove_checks.py's content "
+                         "key holds, everything outside its NOT_CODE"),),
          excluded=tuple((spec.split(")", 1)[1], "prove_checks.py's NOT_CODE: each fault's "
                          "fingerprint holds what of it made its verdict")
-                        for spec in prove_checks.NOT_CODE)),
+                        for spec in prove_checks.NOT_CODE),
+         content_key=prove_checks.content_key, schema=prove_checks.SCHEMA),
 )
 
 
@@ -663,6 +675,11 @@ def changed_members(repo, base, keys):
 
 
 def measured_changes(repo, commit, kind):
+    """What the kind measures that differs between the commit and the tree. A kind kept by
+    content is judged by its key and against HEAD (key_problems), never against the commit it
+    names, which is held in the history as every other and decides nothing."""
+    if kind.content_key is not None:
+        return []
     return (changed_paths(repo, commit, pathspecs(kind.measured, kind.excluded))
             + changed_members(repo, commit, kind.pin_members))
 
@@ -773,6 +790,52 @@ def assembled_changes(repo, path, kind, document):
         return None, [], why
     return base, (changed_paths(repo, base, pathspecs(kind.assembled, ()))
                   + read_changes(repo, base, document, kind)), None
+
+
+# The schema prove_checks.py wrote before its record was kept by content, when a record was kept
+# by the id of the commit it names.
+OLD_PROOFS_SCHEMA = "tick-store-check-proofs-1"
+CONTENT_KEY = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def key_problems(repo, document, kind, specs):
+    """(key, problems) for a file of a kind kept by content: the key it holds where that is
+    HEAD's tree's, else None; and why it is not of the code HEAD holds: a record of another
+    schema, no key, another key than HEAD's tree's, by the kind's own function, and the keyed
+    paths that differ from HEAD or are new. The commit it names decides none of these."""
+    problems, matched = [], None
+    schema = document.get("schema") if isinstance(document, dict) else None
+    stored = document.get("content_key") if isinstance(document, dict) else None
+    if schema != kind.schema:
+        if schema == OLD_PROOFS_SCHEMA:
+            problems.append(f"a record of the old schema {OLD_PROOFS_SCHEMA}, kept by the id of "
+                            "the commit it names, not by the content key of what it proves: "
+                            "prove the checks again at this code")
+        else:
+            problems.append(f"a record of the schema {schema!r}, not {kind.schema}: prove the "
+                            "checks again at this code")
+    elif stored is None:
+        problems.append("a record with no content key, so nothing says what code it proves: "
+                        "prove the checks again at this code")
+    elif not isinstance(stored, str) or not CONTENT_KEY.fullmatch(stored):
+        problems.append(f"its content_key is {stored!r}, not sha256: and 64 hex digits: prove "
+                        "the checks again at this code")
+    else:
+        try:
+            now = kind.content_key(repo)
+        except RuntimeError as error:
+            raise Refusal(f"cannot read the content key of HEAD's tree: {error}") from None
+        if stored == now:
+            matched = stored
+        else:
+            problems.append(f"made at content key {prove_checks.short_key(stored)}, and HEAD's "
+                            f"tree gives {prove_checks.short_key(now)}: another key, so what it "
+                            "proves changed since. Prove the checks again at this code")
+    uncommitted = changed_paths(repo, "HEAD", specs)
+    if uncommitted:
+        problems.append(f"what it keys differs from HEAD, or is not committed: "
+                        f"{shown(uncommitted)}. Commit it, then prove the checks again")
+    return matched, problems
 
 
 def pinned(kind, name, data, pins):
@@ -920,6 +983,10 @@ def judge(repo, path, name, pins, history):
     elif changed:
         problems.append(f"written at {base[:12]}, and what assembled it changed since: "
                         f"{shown(changed)}. Assemble it again")
+    key = None
+    if kind.content_key is not None:
+        key, held = key_problems(repo, document, kind, specs)
+        problems += held
     if refusals:
         return Verdict("refused", [f"{line} ({kind.name})" for line in refusals + problems])
     if problems:
@@ -929,6 +996,10 @@ def judge(repo, path, name, pins, history):
     if not kind.measured and not kind.assembled and not kind.reads:
         return Verdict("same", [f"ok, names {', '.join(same)}, which HEAD's history holds; "
                                 f"nothing tracked builds, runs or writes it ({kind.name})"])
+    if key is not None:
+        return Verdict("same", [f"ok, made at content key {prove_checks.short_key(key)}, that "
+                                "of HEAD's tree, and nothing it keys differs from HEAD; it names "
+                                f"{', '.join(same)}, which HEAD's history holds ({kind.name})"])
     return Verdict("same", [f"ok, nothing it measures changed since {', '.join(same)} "
                             f"({kind.name})"])
 
@@ -953,6 +1024,11 @@ def table():
         lines.append(f"{kind.name}: results/{', results/'.join(kind.files)}")
         for path, why in kind.measured:
             lines.append(f"  measured   {path}: {why}")
+        if kind.content_key is not None:
+            lines.append(f"  kept by    content_key, schema {kind.schema}: the key of HEAD's "
+                         "tree over the measured paths, less the excluded, by "
+                         f"{kind.content_key.__module__}.{kind.content_key.__name__}; the "
+                         "commit it names does not decide")
         if kind.pin_members:
             lines.append(f"  measured   {PINS_FILE} {', '.join(kind.pin_members)}: the input "
                          "pins its runs verify their input against")
