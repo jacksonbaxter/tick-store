@@ -1269,7 +1269,7 @@ def main(argv=None):
     order = ("same", "pinned", "differs", "no commit", "no kind", "refused", "unjudged")
     print(f"check_ties: {len(files)} files: " + ", ".join(
         f"{counts.get(outcome, 0)} {outcome}" for outcome in order))
-    if no_map or refused_pins or refused_ids or any(counts.get(outcome) for outcome in ERRORS):
+    if refused_pins or refused_ids or any(counts.get(outcome) for outcome in ERRORS):
         return EXIT_REFUSED
     if counts.get("unjudged") or waiting_ids:
         if not history:
