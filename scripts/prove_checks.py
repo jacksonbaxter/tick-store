@@ -3565,9 +3565,10 @@ def fingerprint(fault, blob_of=None):
     string literal with no space in the code of its mutation or of a function of this script
     that code reaches, as code_of takes them (review R12-1). A file the mutation reaches through
     a module constant, as the map through COMMIT_MAP, or finds by a pattern adds no content
-    here; the map is a keyed file, held by the content key instead. Prose and this script are outside the content key, so a fault's own
-    key must hold what of them made its verdict (review E-5): its judging,
-    whether it is tolerated or a control (review RP-11), and the gate in main that keeps a
+    here; the map is a keyed file, held by the content key instead. Prose and
+    this script are outside the content key, so a fault's own key must hold
+    what of them made its verdict (review E-5): its judging, whether it is
+    tolerated or a control (review RP-11), and the gate in main that keeps a
     stored verdict rather than proving it again (review RP-12)."""
     blob_of = blob_of or head_blobs().get
     patch = patch_of(fault)
