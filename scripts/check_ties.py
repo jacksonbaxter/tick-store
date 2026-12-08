@@ -69,6 +69,30 @@ name is refused too. This script
 adds no other pin and no exemption: once the validators' pins are removed, it judges those
 files with no change here.
 
+Commit ids written before the rewrite. I rewrote this repository's history in December 2026, so
+an id a results file, a pin or the code wrote before then names a commit of the earlier history,
+which a clone of this one does not hold, and every id already written stays as written. So every
+id here goes to git through scripts/commit_ids.py: it resolves where it names a commit in HEAD's
+history, or is a form of exactly one row of scripts/commit_ids.csv whose commit is in HEAD's
+history and has the row's tree, and the comparisons use the commit it resolves to; anything else
+is refused as a missing commit was before, a commit that is merely an object in this clone's
+store included. Messages name each id as the file carries it.
+
+The same step holds the map and every place an id must resolve. The map is well formed (its
+header, three columns, the hex lengths, sorted, no id twice); each row's commit is in HEAD's
+history and has the row's tree; each row's id stands as a whole hex word in a tracked file other
+than the map, so the list cannot grow by itself; and no cited form is a form of two rows, neither
+a hex word in a tracked text file nor a row's own id. An id must resolve, in HEAD's history or
+through exactly one row, as every value of a commit key anywhere in a results file; as the id in
+the name of a results file whose kind names its files by their commit, NAME_CARRIES_COMMIT; as
+the id in the name of every file a line of the pins file pins (REPLACED_KEPT and PIN_NAMES are
+this script's text, which the next rule holds); and as every hex word of 7 to 40 characters that holds a letter and a digit and does not
+follow 0x in the tracked text files under STRICT_FOLDERS, but *.md files, the map and a patch's
+index lines. A word there that is no id is listed in NOT_IDS with its reason, and an entry no
+scanned file but this one holds is refused. An id written in digits alone, or a word in prose,
+cannot be told from a number or a word in a clone of this history, so those are held by their
+rows only. In a shallow clone, a row or a word whose commit the clone lacks is not judged.
+
 Where git has no history to compare with, a tree exported with git archive as a sync to the
 Linux host makes, with no .git of its own and in no checkout that tracks it, it judges no file's
 code and says "not judged: no history here", and exits EXIT_UNJUDGED, which scripts/check.sh
@@ -101,6 +125,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import check_compare  # noqa: E402
 import check_fuzz  # noqa: E402
+import commit_ids  # noqa: E402
 import prove_checks  # noqa: E402
 
 DEFAULT_RESULTS = REPO_ROOT / "results"
@@ -178,6 +203,62 @@ REPLACED_FOLDER = "compare/replaced"
 REPLACED_KEPT = (("compare/replaced/Linux-12302019-full-67ae574f5666.json",
                   "e8d447073c29d83c2341357df8ca01fa9afaa50d4f235590d5506e0d10a41a25"),)
 SHA256 = re.compile(r"[0-9a-f]{64}")
+
+# The kinds whose files are named by the commit they were measured at, its first twelve hex
+# digits before .json; the id in such a name must resolve as the file's own commit does.
+NAME_CARRIES_COMMIT = ("bench", "compare", "diag", "disturbances", "fuzz", "fuzz-gate")
+NAME_ID = re.compile(r"-([0-9a-f]{7,40})\.json$")
+
+# Where an id in a tracked text file must resolve: code, configuration, test fixtures and fault
+# patches, by folder, but *.md files, the map and a patch's index lines, which hold blob ids.
+STRICT_FOLDERS = ("scripts/", "tests/", "faults/", ".github/", "compare/", "fuzz/", "bench/",
+                  "src/", "include/", "cmake/")
+HEX_WORD = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+# Every hex word of 7 to 40 characters with a letter and a digit in those files that is no
+# commit id of this repository, with what it is. An entry no scanned file but this one holds is
+# refused, so the list cannot outlive its words.
+NOT_IDS = (
+    ("0000aaaa0000", "a made-up commit in the name of a second G-3 file, in "
+                     "test_check_ties.py's pin tests"),
+    ("0123456789ab", "a made-up commit, or its first twelve digits, in the script tests' "
+                     "fixtures"),
+    ("0123456789abcdef", "a made-up commit in a unit test's provenance fixture"),
+    ("0123456789abcdef0123", "a made-up commit in a unit test's provenance fixture"),
+    ("0123456789abcdef0123456789abcdef01234567", "a made-up full commit in the script tests' "
+                                                 "fixtures"),
+    ("15149303b", "a byte count, 15149303 bytes, in a fixture's libFuzzer log line"),
+    ("1882fc1", "a blob id on an index line of the patch that "
+                "faults/prover-patch-stale.patch carries inside it"),
+    ("192ef10025eb2c4cdd392bc502f0c852196baa48", "the benchmark library's commit, pinned by its "
+                                                 "source archive's address in "
+                                                 "cmake/Dependencies.cmake"),
+    ("30e9ce6ef5dcdc60f9270e1ca03c0966eaaf71d0", "the histogram library's commit, pinned by its "
+                                                 "source archive's address in "
+                                                 "cmake/Dependencies.cmake"),
+    ("3d3c42e5aac5ba805825da76410c181273ba90b1", "the checkout action's commit, pinned in the "
+                                                 "workflow and in a fault patch of it"),
+    ("4d27414", "a blob id on an index line of the patch that "
+                "faults/prover-patch-stale.patch carries inside it"),
+    ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "the cache action's commit, pinned in the "
+                                                 "toolchain action"),
+    ("5a238ec", "a blob id on an index line of the patch that "
+                "faults/prover-patch-stale.patch carries inside it"),
+    ("64b3281599bfd51", "the data host's entity tag for the reference day's file, in "
+                        "scripts/data_pins.json"),
+    ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "the Python setup action's commit, pinned in "
+                                                 "the workflow and in a fault patch of it"),
+    ("7aa1a2a3", "the text of a column file in a unit test's fixture"),
+    ("abc1234", "a made-up commit in the store results' fixtures"),
+    ("aefe859", "a blob id on an index line of the patch that "
+                "faults/prover-patch-stale.patch carries inside it"),
+    ("ba9876543210", "a made-up commit in a fixture file's name in test_prove_checks.py"),
+    ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", "the artifact upload action's commit, pinned in "
+                                                 "the workflow"),
+    ("e11c837f8a169b533540bd6fa57ef3d520b68ad9", "the comparison database's own commit, in a "
+                                                 "fixture of the build line its server prints"),
+    ("fedcba987654", "a made-up commit in test_render_writeup.py's fixture names"),
+)
+THIS_FILE = "scripts/check_ties.py"
 
 # What every binary that takes a figure is built from: the bench preset's build, or the coverage
 # preset's for coverage.
@@ -505,15 +586,34 @@ def shallow_cuts(repo):
 
 
 @functools.cache
-def resolve(repo, commit):
-    """The full hash of a commit this checkout holds, or None."""
-    done = run_git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", ok=(0, 1))
-    return done.stdout.strip() if done.returncode == 0 else None
+def resolver_of(repo):
+    """scripts/commit_ids.py's resolver for the checkout: its map and HEAD's history."""
+    return commit_ids.Resolver(repo)
 
 
 @functools.cache
-def in_head_history(repo, full):
-    return run_git(repo, "merge-base", "--is-ancestor", full, "HEAD", ok=(0, 1)).returncode == 0
+def resolve(repo, commit):
+    """What a stored id names here, as scripts/commit_ids.py resolves it: its Answer, whose
+    commit, where it is resolved, is the one every git command below is handed."""
+    return resolver_of(repo).resolve(commit)
+
+
+def unresolved(repo, form, answer, what=""):
+    """None where a stored id resolves; else (outcome, line), the outcome "refused", or
+    "unjudged" where a shallow clone may merely lack what it names."""
+    if answer.state == commit_ids.RESOLVED:
+        return None
+    if answer.state in (commit_ids.ABSENT, commit_ids.OUTSIDE) and \
+            shallow_cuts(repo) is not None:
+        return "unjudged", (f"not judged: {what}{form[:12]} is not in this checkout's history, "
+                            "as in a shallow clone; fetch it whole")
+    return "refused", f"{what}{form[:12]} {answer.reason}"
+
+
+def name_id(kind, name):
+    """The id in a results file's name, for a kind whose files are named by their commit."""
+    found = NAME_ID.search(name) if kind.name in NAME_CARRIES_COMMIT else None
+    return found.group(1) if found else None
 
 
 def pathspecs(paths, excluded):
@@ -748,12 +848,22 @@ def judge(repo, path, name, pins, history):
     commits = sorted({value for _, value in named})
     key = pinned(kind, name, data, pins)
     if key is not None:
-        counts = []
+        counts, held_up = [], []
         for commit in commits:
-            full = resolve(repo, commit) if history else None
+            full = None
+            if history:
+                answer = resolve(repo, commit)
+                full = answer.commit
+                held_up.append(unresolved(repo, commit, answer))
             counted = (f"; {len(measured_changes(repo, full, kind))} measured paths changed "
                        "since" if full else "")
             counts.append(f"{commit[:12]}{counted}")
+        label = name_id(kind, name) if history else None
+        if label is not None:
+            held_up.append(unresolved(repo, label, resolve(repo, label), "its name's "))
+        refused = [line for outcome, line in filter(None, held_up) if outcome == "refused"]
+        if refused:
+            return Verdict("refused", [f"{line} ({kind.name})" for line in refused])
         return Verdict("pinned", [f"pinned under {key} in the pins file: measured at "
                                   f"{', '.join(counts)}; not judged ({kind.name})"])
     if not history:
@@ -764,25 +874,34 @@ def judge(repo, path, name, pins, history):
     refusals, problems, unjudged, same = [], [], [], []
     cuts = shallow_cuts(repo)
     specs = pathspecs(kind.measured, kind.excluded)
+    label = name_id(kind, name)
+    if label is not None:
+        held_up = unresolved(repo, label, resolve(repo, label), "its name's ")
+        if held_up:
+            (refusals if held_up[0] == "refused" else unjudged).append(held_up[1])
     for commit in commits:
-        full = resolve(repo, commit)
-        if full is None:
+        answer = resolve(repo, commit)
+        full = answer.held
+        if answer.state == commit_ids.ABSENT:
             if cuts is None:
                 refusals.append(f"{commit[:12]} is in no commit of this checkout's full "
                                 "history: made up, or rebased away; a file names the commit "
-                                "it was made at")
+                                f"it was made at{answer.note}")
             else:
                 unjudged.append(f"not judged: {commit[:12]} is not in this checkout's history, "
                                 "as in a shallow clone; fetch it whole")
             continue
-        if not in_head_history(repo, full):
+        if answer.state == commit_ids.OUTSIDE:
             if cuts is None:
                 refusals.append(f"{commit[:12]} is not in HEAD's history: a commit of another "
                                 "branch, or one rebased away that this clone still holds, "
-                                "which a fresh clone would not")
+                                f"which a fresh clone would not{answer.note}")
             else:
                 unjudged.append(f"not judged: {commit[:12]} is not in HEAD's history as this "
                                 "shallow clone holds it; fetch it whole")
+            continue
+        if answer.state == commit_ids.REFUSED:
+            refusals.append(f"{commit[:12]} {answer.reason}")
             continue
         changed = measured_changes(repo, full, kind)
         if changed:
@@ -860,6 +979,115 @@ def table():
 ERRORS = ("differs", "no commit", "no kind", "refused")
 
 
+def tracked_texts(repo):
+    """(name, text) of every tracked file the working tree holds as text: no NUL byte."""
+    for name in run_git(repo, "ls-files", "-z").stdout.split("\0"):
+        path = Path(repo) / name
+        if not name or path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" not in data:
+            yield name, data.decode("utf-8", "replace")
+
+
+def strict_words(name, text):
+    """(line number, word) of each hex word an id must be in a scanned file: 7 to 40 hex
+    characters, a letter and a digit among them, not after 0x, and not on a patch's index line."""
+    for number, line in enumerate(text.split("\n"), 1):
+        if name.endswith(".patch") and line.startswith("index "):
+            continue
+        for match in HEX_WORD.finditer(line):
+            word = match.group(0)
+            if re.search("[a-f]", word) and re.search("[0-9]", word) and \
+                    not line[:match.start()].endswith("0x"):
+                yield number, word
+
+
+def pinned_names(pins):
+    """(where, name) of every file a pin of the pins file names, under the keys this check reads.
+    REPLACED_KEPT and PIN_NAMES are this script's own text, which the scan of STRICT_FOLDERS
+    holds."""
+    found = []
+    for key in (*PIN_NAMES, REPLACED_PINS):
+        entries = pins.get(key)
+        if isinstance(entries, dict):
+            found += [(f"the pins file ({key})", name) for name in entries]
+    return found
+
+
+def commit_id_problems(repo, history, pins):
+    """(problems, not judged) of the map and of every place an id must resolve. Where there is no
+    history, only the map's form is held."""
+    resolver = resolver_of(repo)
+    problems = list(resolver.problems)
+    if not history or problems:
+        return problems, []
+    shallow = shallow_cuts(repo) is not None
+    waiting = []
+
+    def held(where, form, answer):
+        if answer.state == commit_ids.RESOLVED:
+            return
+        if shallow and answer.state in (commit_ids.ABSENT, commit_ids.OUTSIDE):
+            waiting.append(where)
+            return
+        problems.append(f"{where}: {form} {answer.reason}; an id there resolves in HEAD's "
+                        f"history or through one row of {commit_ids.MAP}")
+
+    for row in resolver.rows:
+        problem = resolver.row_problem(row)
+        if problem is None:
+            continue
+        state, why = problem
+        if shallow and state in (commit_ids.ABSENT, commit_ids.OUTSIDE):
+            waiting.append(f"{commit_ids.MAP}:{row.line}")
+        else:
+            problems.append(f"{commit_ids.MAP}:{row.line}: {row.cited_id}: {why}")
+    texts = [(name, text) for name, text in tracked_texts(repo) if name != commit_ids.MAP]
+    where_of = {}
+    for name, text in texts:
+        for word in HEX_WORD.findall(text):
+            where_of.setdefault(word, name)
+    for row in resolver.rows:
+        if row.cited_id not in where_of:
+            problems.append(f"{commit_ids.MAP}:{row.line}: {row.cited_id} stands as a whole word "
+                            "in no tracked file but the map: no file cites it, so it has no "
+                            "row")
+    for word in sorted(where_of):
+        rows = resolver.rows_of(word)
+        if len(rows) > 1:
+            problems.append(f"{where_of[word]}: {word} is a form of {len(rows)} rows of "
+                            f"{commit_ids.MAP} (" + ", ".join(f"line {row.line}" for row in rows)
+                            + "), so it names no one commit")
+    listed, seen = dict(NOT_IDS), set()
+    scanned = []
+    for name, text in texts:
+        if not name.startswith(STRICT_FOLDERS) or name.endswith(".md"):
+            continue
+        for number, word in strict_words(name, text):
+            if word in listed:
+                if name != THIS_FILE:
+                    seen.add(word)
+            else:
+                scanned.append((f"{name}:{number}", word))
+    resolver.held([word for _, word in scanned if not resolver.rows_of(word)])
+    for where, word in scanned:
+        held(where, word, resolve(repo, word))
+    for word, why in NOT_IDS:
+        if word not in seen:
+            problems.append(f"NOT_IDS lists {word}, {why}, and no scanned file but "
+                            f"{THIS_FILE} holds it: take it off the list")
+    for where, name in pinned_names(pins):
+        found = NAME_ID.search(name)
+        if found:
+            held(f"{where}: {name}", found.group(1), resolve(repo, found.group(1)))
+    if waiting:
+        waiting = [f"not judged: {len(waiting)} ids the map, a pin or a scanned file holds name "
+                   f"commits this shallow clone lacks or cuts short of, as at {waiting[0]}; fetch "
+                   "it whole"]
+    return problems, waiting
+
+
 def clear_git_variables():
     """Git exports GIT_DIR and its kin to hooks and to `git rebase --exec`. Inherited, they
     would turn the git calls below on the caller's repository, whose index this script's `git
@@ -905,7 +1133,7 @@ def main(argv=None):
         print(f"check_ties: no results files in {results.name}", file=sys.stderr)
         return EXIT_USAGE
     # Each run reads the tree afresh: a caller may change it between runs.
-    for cached in (resolve, changed_paths, links_in, shallow_cuts, in_head_history):
+    for cached in (resolver_of, resolve, changed_paths, links_in, shallow_cuts):
         cached.cache_clear()
     try:
         history = history_of(args.repo)
@@ -921,6 +1149,12 @@ def main(argv=None):
         return EXIT_REFUSED
     refused_pins = pin_problems(pins)
     for problem in refused_pins:
+        print(f"check_ties: {problem}", file=sys.stderr)
+    try:
+        refused_ids, waiting_ids = commit_id_problems(args.repo, history, pins)
+    except (Refusal, OSError) as error:
+        refused_ids, waiting_ids = [f"cannot check the commit ids: {error}"], []
+    for problem in refused_ids + waiting_ids:
         print(f"check_ties: {problem}", file=sys.stderr)
     for path, why in others:
         print(f"{path.relative_to(results).as_posix()}: not a results file: {why}")
@@ -938,9 +1172,9 @@ def main(argv=None):
     order = ("same", "pinned", "differs", "no commit", "no kind", "refused", "unjudged")
     print(f"check_ties: {len(files)} files: " + ", ".join(
         f"{counts.get(outcome, 0)} {outcome}" for outcome in order))
-    if refused_pins or any(counts.get(outcome) for outcome in ERRORS):
+    if refused_pins or refused_ids or any(counts.get(outcome) for outcome in ERRORS):
         return EXIT_REFUSED
-    if counts.get("unjudged"):
+    if counts.get("unjudged") or waiting_ids:
         if not history:
             print(f"check_ties: {NO_HISTORY}: {args.repo.resolve().name} is not a git "
                   "checkout, so no file's code was compared", file=sys.stderr)

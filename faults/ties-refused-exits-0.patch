@@ -1,8 +1,8 @@
 diff --git a/scripts/check_ties.py b/scripts/check_ties.py
-index d8aea50..9813c0e 100644
+index 62acf56..e39b535 100644
 --- a/scripts/check_ties.py
 +++ b/scripts/check_ties.py
-@@ -850,7 +850,7 @@ def table():
+@@ -976,7 +976,7 @@ def table():
      return "\n".join(lines)
  
  
@@ -10,4 +10,4 @@ index d8aea50..9813c0e 100644
 +ERRORS = ("differs", "no commit", "no kind")
  
  
- def clear_git_variables():
+ def tracked_texts(repo):

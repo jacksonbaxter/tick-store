@@ -76,6 +76,7 @@ PROVER_ONLY = ("scripts/g2_plan.py", "scripts/check_results.py", "scripts/check_
                "scripts/fetch_data.py", "scripts/render_results.py", "tests/scripts/test_x.py",
                "tests/cmake/flags_test.cmake", ".github/workflows/ci.yml")
 PINS = "scripts/data_pins.json"
+WORDS = "tests/scripts/fixture_words.txt"
 INPUT_PINS = {"days": {"12302019": {"message_count": 268744780}},
               "slices": {"12302019-open": {"sha256": "6ef6"}}}
 
@@ -124,10 +125,10 @@ STAND_IN_PIN = "a_validators_pin"
 
 def results_of(commit):
     """One results file of each kind, by its path under results/, naming the commit as files
-    of that kind do."""
+    of that kind do, in their names too where a kind's files are named by it."""
     return {
         "bench": ("bench/macOS-itch_codec-x.json", {"header": {"commit": commit}}),
-        "compare": ("compare/Linux-12302019-full-67ae574f5666.json",
+        "compare": (f"compare/Linux-12302019-full-{commit[:12]}.json",
                     {"header": {"commit": commit}, "variant_selection": {
                         "source_commit": commit}}),
         "capacity": ("fullday-capacity-12302019.json",
@@ -145,10 +146,10 @@ def results_of(commit):
             {"commit": commit[:12], "day": "10302019"}]}),
         "coverage": ("coverage.json", {"commit": commit[:12]}),
         "diag": ("diag/writer-profile-12302019-x.json", {"commit": commit}),
-        "fuzz-gate": ("fuzz-gate-8616263b7561.json", {"header": {"commit": commit}}),
-        "fuzz": ("fuzz-g3-8616263b7561.json", {"header": {"commit": commit},
+        "fuzz-gate": (f"fuzz-gate-{commit[:12]}.json", {"header": {"commit": commit}}),
+        "fuzz": (f"fuzz-g3-{commit[:12]}.json", {"header": {"commit": commit},
                                               "runs": [{"commit": commit}]}),
-        "disturbances": ("disturbances-ede0176b10bb.json", {"commit": commit[:12]}),
+        "disturbances": (f"disturbances-{commit[:12]}.json", {"commit": commit[:12]}),
     }
 
 
@@ -187,6 +188,9 @@ def make_repo(root):
     for name in (*FILE_OF.values(), *PROSE, *PROVER_ONLY):
         write(root, name, "first\n")
     write_json(root, PINS, INPUT_PINS)
+    # The words check_ties.py lists as no commit id, held as this repository's scripts and tests
+    # hold them, so that the list is the tree's own here too.
+    write(root, WORDS, "".join(f"{word}\n" for word, _ in check_ties.NOT_IDS))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "the code measured")
     code = git(root, "rev-parse", "HEAD")
@@ -538,7 +542,7 @@ class Pinned(TieTest):
         self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
         self.assertIn(f"check_ties: {STAND_IN_PIN} in the pins file pins "
                       "fuzz-g3-0000aaaa0000.json, and check_ties.py lets only "
-                      "fuzz-g3-8616263b7561.json", result.err)
+                      f"{Path(FILES['fuzz']).name}", result.err)
         self.assertNotIn("pinned", result.said("results/" + other.name))
         self.assertIn("pinned under", result.said(FILES["fuzz"]))
 
@@ -549,7 +553,7 @@ class Pinned(TieTest):
         result = run_check(REPO, "--pins", str(self.pins_for("compare")))
         self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
         self.assertIn("check_ties: protocol_1_comparison_files in the pins file pins "
-                      "Linux-12302019-full-67ae574f5666.json, and check_ties.py lets no file be "
+                      f"{Path(FILES['compare']).name}, and check_ties.py lets no file be "
                       "pinned there", result.err)
         self.assertNotIn("pinned", result.said(FILES["compare"]))
 
@@ -591,7 +595,7 @@ class Pinned(TieTest):
             result = run_check(REPO, "--pins", str(self.dir / "pins.json"))
         return result, f"results/{kept_at}"
 
-    KEPT = "compare/replaced/Linux-12302019-full-67ae574f5666.json"
+    KEPT = f"compare/replaced/Linux-12302019-full-{CODE[:12]}.json"
 
     def test_a_replaced_file_kept_for_the_record_is_pinned_by_path_and_sha256(self):
         result, kept = self.replaced(self.KEPT)
@@ -608,10 +612,10 @@ class Pinned(TieTest):
                 self.assertIn("what it measures changed since", result.said(kept))
 
     def test_a_replaced_file_outside_a_replaced_folder_is_refused(self):
-        result, kept = self.replaced("compare/kept/Linux-12302019-full-67ae574f5666.json")
+        result, kept = self.replaced(f"compare/kept/Linux-12302019-full-{CODE[:12]}.json")
         self.assertEqual(result.code, check_ties.EXIT_REFUSED)
         self.assertIn("check_ties: REPLACED_KEPT holds compare/kept/Linux-12302019-full-"
-                      "67ae574f5666.json: a file kept for the record lives in compare/replaced/",
+                      f"{CODE[:12]}.json: a file kept for the record lives in compare/replaced/",
                       result.err)
         self.assertNotIn("pinned", result.said(kept))
         self.assertIn("what it measures changed since", result.said(kept))

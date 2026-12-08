@@ -1,13 +1,13 @@
 diff --git a/scripts/check_ties.py b/scripts/check_ties.py
-index 520d96a..f668a9c 100644
+index 62acf56..1eabba7 100644
 --- a/scripts/check_ties.py
 +++ b/scripts/check_ties.py
-@@ -607,6 +607,8 @@ def judge(repo, path, name, pins, history):
-         full = resolve(repo, commit)
-         if full is None:
+@@ -884,6 +884,8 @@ def judge(repo, path, name, pins, history):
+         full = answer.held
+         if answer.state == commit_ids.ABSENT:
              if cuts is None:
 +                same.append(commit[:12])
 +            elif False:
                  refusals.append(f"{commit[:12]} is in no commit of this checkout's full "
                                  "history: made up, or rebased away; a file names the commit "
-                                 "it was made at")
+                                 f"it was made at{answer.note}")

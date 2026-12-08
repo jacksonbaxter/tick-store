@@ -53,6 +53,7 @@ SCRIPT_TESTS = {
     "test_check_hygiene.py": "Hygiene.test_a_clean_repository_passes",
     "test_check_sh.py": "CheckScript.test_a_g3_file_with_no_history_to_tie_it_skips_and_fails_"
                         "under_no_skips",
+    "test_commit_ids.py": "Resolve.test_a_commit_merely_in_the_store_is_refused",
     "test_check_ties.py": "SameContent.test_a_short_commit_is_resolved",
     "test_fuzz_g3.py": "LauncherTest.test_a_clean_target_replays_merges_then_runs_timed_on_the_"
                        "merged_set",
