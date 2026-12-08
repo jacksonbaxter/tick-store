@@ -8621,9 +8621,13 @@ now keeps the record by a key of the content it proves
   tip of this history, has the earlier tip's tree, and CI's repo jobs failed four steps there,
   `py-scripts`, `check-ties`, `render-check` and `writeup-check` (run 47541936525, the entry
   above), so a record kept by content and made at the earlier tip would have been kept at a
-  commit where those steps' baselines fail. The prover, asked to prove a fault there, runs the
-  baseline first and says BASELINE FAILED; a stored verdict is not run again. The steps that read
-  the history, `check-ties`, `render-check` and `writeup-check`, and the record's own rule,
+  commit where those steps' baselines fail. The prover runs a fault's step unfaulted first and
+  says BASELINE FAILED when that fails (`prove` in `scripts/prove_checks.py`); at that commit
+  that is the case for a fault judged on one of those four steps, and a fault judged on a step
+  that passed there is proven there as anywhere. A verdict already stored under the key, PROVEN
+  or a control's UNDETECTED with the fault's own fingerprint, is not run again unless `--force`
+  is given, so the record read alone would not show those four baselines failing. The steps that
+  read the history, `check-ties`, `render-check` and `writeup-check`, and the record's own rule,
   `check-ties` holding the record's content key to HEAD's (`key_problems` in
   `scripts/check_ties.py`), run in the same `scripts/check.sh`, whose `ALL_STEPS` lists all
   three and which CI's repo jobs call with them. So a passing run of `check.sh` at a commit shows
@@ -8729,7 +8733,10 @@ more to fix and five notes ([R15-1 to R15-8](REVIEW.md#the-outside-read-of-the-c
   row's. `check-ties` now refuses such a row with a line of its own, and `scripts/commit_ids.py`
   refuses to answer through it, with its own reason, so a caller that never runs the map check is
   not sent elsewhere either. Only HEAD's history counts: the earlier commits in a checkout's
-  store leave the map as it is. No row is such a form. The resolver's test of a row winning over
+  store leave the map as it is. No row is such a form. 488 of the map's 500 rows are 7 hex
+  digits, so a later commit whose id happens to begin with one of them, about two in a million
+  for each commit, would make `check-ties` fail by this rule; that commit is then made again
+  before it is published, so that its id differs. The resolver's test of a row winning over
   the history now takes an earlier id that shares HEAD's first seven digits, since a row for
   HEAD's own short form is now refused; it still shows a row deciding a form both match. Faults
   `ids-row-over-history-resolved` and `ties-row-over-history-unheld` (`8818642`).
@@ -8756,11 +8763,11 @@ more to fix and five notes ([R15-1 to R15-8](REVIEW.md#the-outside-read-of-the-c
   line that decides `check_ties.py`'s refusal; that stopped `ties-stray-pin-accepted`'s patch from
   applying, and the line is as it was again (`8e39116`).
 - **What the strict scan does not hold (R15-5).** Besides an id in digits alone and a word in
-  prose, the scan of the strict folders does not hold an id glued to a letter or a digit before
-  or after it, which is no whole hex word; an id in upper case; an id of the letters a to f
-  alone; and an id in a tracked file's name, as it reads the files' text, not their names. Those
-  are held by their rows only. I did not widen the scan; `check_ties.py`'s docstring and
-  docs/checks.md say the same.
+  prose, the scan of the strict folders does not hold an id glued to a letter g to z or to an
+  upper-case letter before or after it, which is then no whole hex word; an id in upper case; an
+  id of the letters a to f alone; a run of more than 40 hex characters; and an id in a tracked
+  file's name, as it reads the files' text, not their names. Those are held by their rows only.
+  I did not widen the scan; `check_ties.py`'s docstring and docs/checks.md say the same.
 - **Faults shown by hand.** In clones under `build/`, through `prove_checks.py --only`:
   `render-fuzz-entry-bypassed` and `writeup-commit-unresolved` gave "baseline True, exit 1,
   PROVEN" at `8e39116` in a clone that also holds the earlier commits, under a local branch
@@ -8834,6 +8841,16 @@ code; it found one more thing to fix and six notes, and 25 of the 25 claims it c
   `check-ties`, or on `render-check` where the README is rendered from the record, has BASELINE
   FAILED until a record of the current key is committed, so the full re-proof needs a second
   pass for those.
+
+2026-12-08. A third outside reader read these fixes, `cda4ee6` to `18d3ac5`, and blocked on one
+sentence: the entry of R14 and docs/checks.md said that the prover, asked to prove a fault at
+`7880c813e`, says BASELINE FAILED. That sentence was mine, and false in general: a fault judged
+on a step that passed there, as 130 of the 717 listed there are, is proven there as anywhere.
+Both now say what `prove` and the published run show. The strict scan's limits are now exact in
+`check_ties.py`, docs/checks.md, the entry of R15 and R15-5: an id glued to a digit or to a
+letter a to f is held, as part of a longer hex word, and a run of more than 40 hex characters is
+not (`39f0563`). The rest are notes; 21 of the 22 claims it checked held
+([R17-1 to R17-6](REVIEW.md#the-outside-read-of-the-fixes-of-r15-and-r16-r17)).
 
 ## Process notes
 

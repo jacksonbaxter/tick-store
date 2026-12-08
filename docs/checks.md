@@ -257,7 +257,10 @@ it is well formed (the header `cited_id,commit,tree`, three columns, the hex len
 id twice, no row's id a form of another's); each row's commit is in HEAD's history with the row's
 tree; no row's id is a form of a commit of HEAD's history; each row's id stands as a whole word
 in a tracked file other than the map, so no row stays that nothing cites; and no hex word of a
-tracked text file is a form of two rows. A missing map is named in a line of its own where an
+tracked text file is a form of two rows. 488 of the map's 500 rows are 7 hex digits, so a later
+commit whose id happens to begin with one of them, about two in a million for each commit, would
+make `check-ties` fail by the rule on a row's id; that commit is then made again before it is
+published, so that its id differs. A missing map is named in a line of its own where an
 id is refused for want of it. Where an id must
 resolve, each that does not fails: a commit key's value anywhere in a results file, the id in a
 results file's name where its kind's pattern carries one, the id in each name a pin of the pins
@@ -270,9 +273,10 @@ cuts short of is not judged, as before the map, and in an exported tree only the
 held. What it does not check: that an earlier commit had the tree its row gives, which only the
 earlier history can show; an id written in digits alone, or a hex word in prose, which cannot be
 told from a number or a word, so such an id is held through its row only; under the strict
-folders, an id glued to a letter or a digit before or after it, an id in upper case, an id of the
-letters a to f alone, and an id in a tracked file's name, as the scan reads the files' text, so
-those too are held through their rows only; and the scripts run by
+folders, an id glued to a letter g to z or to an upper-case letter before or after it, an id in
+upper case, an id of the letters a to f alone, a run of more than 40 hex characters, and an id in
+a tracked file's name, as the scan reads the files' text, so those too are held through their
+rows only; and the scripts run by
 hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`,
 `scripts/gate_results.py` and `scripts/diag_summary.py`, which do not resolve through the map.
 
@@ -295,10 +299,14 @@ blobs and paths at HEAD and nothing else, so a record is kept at any commit whos
 the same, whatever its history. At `7880c813e`, the first tip of this history, whose tree is the
 earlier tip's, CI's repo jobs failed `py-scripts`, `check-ties`, `render-check` and
 `writeup-check`, so a record kept by content and made at the earlier tip would have been kept
-where those baselines fail; the prover, asked to prove a fault there, says BASELINE FAILED, and
-a stored verdict is not run again. The steps that read the history, `check-ties`,
-`render-check` and `writeup-check`, and `check-ties`' rule that the record's key is HEAD's
-(`key_problems` in `scripts/check_ties.py`) run in the same `scripts/check.sh`, whose
+where those baselines fail. The prover runs a fault's step unfaulted first and says BASELINE
+FAILED when that fails (`prove` in `scripts/prove_checks.py`); at that commit that is the case
+for a fault judged on one of those four steps, and a fault judged on a step that passed there is
+proven there as anywhere. A verdict already stored under the key, PROVEN or a control's
+UNDETECTED with the fault's own fingerprint, is not run again unless `--force` is given, so the
+record read alone would not show those four baselines failing. The steps that read the history,
+`check-ties`, `render-check` and `writeup-check`, and `check-ties`' rule that the record's key
+is HEAD's (`key_problems` in `scripts/check_ties.py`) run in the same `scripts/check.sh`, whose
 `ALL_STEPS` lists all three, so a passing run of it at a commit shows the baselines there and
 the record kept there together; the record read alone does not show the baselines. I chose to
 keep the history out of the key, because a key that holds commit ids is what a rewrite voids.
