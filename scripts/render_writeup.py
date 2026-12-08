@@ -158,9 +158,9 @@ TABLE_RULE = re.compile(r"\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*")
 # "x\u2020y" and "a\u00a0b" are two words to it and one here (review R8-1): it counts as
 # WORD_UTF8_WC below does, and a page only as this does where that rule's refusal holds.
 WORD = re.compile(r"[^ \t\n\r\f\v]+")
-# A word as macOS's wc -w counts one in a UTF-8 locale: it also ends a word at any byte 0xA0 of
-# the UTF-8 text, the last byte of a no-break space and of a dagger, so "a\u00a0b" and "\u2020;"
-# are two words there and one under LC_ALL=C (review C2; tried on every character to U+2FFFF).
+# A word as macOS's wc -w counts one in a UTF-8 locale: it also ends a word at any byte 0xA0 of the
+# UTF-8 text, the last byte of a no-break space and of a dagger, so "a\u00a0b" and "\u2020;" are two
+# words there and one to macOS's wc under LC_ALL=C (review C2; tried on every character to U+2FFFF).
 WORD_UTF8_WC = re.compile(rb"[^ \t\n\r\f\v\xa0]+")
 # The wc -w on GitHub's ubuntu-24.04 runner, in the C locale in CI run 45742322238, counted one
 # word fewer than WORD on a page whose one run with no printable ASCII character, 0x21 to 0x7E,
