@@ -747,6 +747,40 @@ class Commits(Tree):
         self.assertEqual(done.returncode, RENDER.EXIT_UNJUDGED, done.stdout + done.stderr)
         self.assertIn("history (git)", done.stdout)
 
+    def map_row(self, cited, commit):
+        """scripts/commit_ids.csv with one row: `cited`, an id of the earlier history, for
+        `commit` and its tree."""
+        tree = self.git("rev-parse", f"{commit}^{{tree}}").strip()
+        self.write("scripts/commit_ids.csv", f"cited_id,commit,tree\n{cited},{commit},{tree}\n")
+
+    def test_an_exception_at_an_earlier_id_is_compared_at_its_row_s_commit(self):
+        # The later file names an id of the history from before the rewrite, which no object
+        # here has: git is handed its row's commit, and the essay names the id as carried.
+        self.later(self.EXCEPTION)
+        first, second = self.history("docs/NOTES.md")
+        earlier = hashlib.sha256(b"the later commit, before the rewrite").hexdigest()[:40]
+        self.write(self.LATER, json.dumps({"header": {"commit": earlier}, "runs": 7}))
+        self.map_row(earlier, second)
+        self.assertIn(f"at commit `{first[:12]}`, except the later result, at `{earlier[:12]}`, "
+                      "where the code every other figure measures is unchanged.",
+                      self.renders())
+        self.write("src/store.cpp", "changed\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a library change after the row's commit")
+        self.map_row(earlier, self.git("rev-parse", "HEAD").strip())
+        self.refused("kind 'later': its files name ", "differs there: ['src/store.cpp']")
+
+    def test_an_exception_at_a_commit_merely_in_the_store_waits(self):
+        # A commit reached by no ref, with the later commit's very tree: git would compare it,
+        # and a fresh clone would not hold it, so it is no commit of this history.
+        self.later(self.EXCEPTION)
+        first, second = self.history("docs/NOTES.md")
+        stray = self.git("commit-tree", f"{second}^{{tree}}", "-m", "reached by no ref").strip()
+        self.write(self.LATER, json.dumps({"header": {"commit": stray}, "runs": 7}))
+        done = self.run_script("--check")
+        self.assertEqual(done.returncode, RENDER.EXIT_UNJUDGED, done.stdout + done.stderr)
+        self.assertIn("history (git)", done.stdout)
+
     def test_a_library_change_between_the_commits_refuses(self):
         for path in ("src/store.cpp", "include/tick_store/store.hpp"):
             with self.subTest(path=path):

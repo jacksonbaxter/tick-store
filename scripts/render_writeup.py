@@ -97,6 +97,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import check_hygiene  # noqa: E402
 import check_ties  # noqa: E402
+import commit_ids  # noqa: E402
 import render_results  # noqa: E402
 
 FIGURES_PATH = Path("docs") / "writeup" / "figures.json"
@@ -2160,6 +2161,19 @@ def git_out(root, *arguments):
     return done.stdout
 
 
+def resolved(resolver, commit):
+    """The commit of this history a results file's commit resolves to by scripts/commit_ids.py,
+    in HEAD's history or through its row of scripts/commit_ids.csv, which git is handed in its
+    place; or a Waiting naming why there is none, as for a git command that cannot tell."""
+    try:
+        answer = resolver.resolve(commit)
+    except OSError as error:
+        raise Waiting("history", "git", str(error)[:80]) from None
+    if answer.commit is None:
+        raise Waiting("history", "git", f"{commit[:12]} {answer.reason}"[:80])
+    return answer.commit
+
+
 def pins_at(root, commit):
     """scripts/data_pins.json as of a commit, or {} where it has none."""
     if not git_out(root, "ls-tree", "--name-only", commit, "--", PINS_PATH.as_posix()).strip():
@@ -2172,8 +2186,9 @@ def pins_at(root, commit):
 
 def measured_changes(root, first, second, names):
     """What the files read at the measured commit `first` measure, by check_ties.py's own kinds,
-    that differs between it and `second`: each path, and each input pin by member. A Waiting if
-    this tree has no history to tell; a refusal for a file check_ties.py gives no kind."""
+    that differs between it and `second`: each path, and each input pin by member, git handed
+    the commit each resolves to. A Waiting if this tree has no history to tell, or either does
+    not resolve; a refusal for a file check_ties.py gives no kind."""
     if not git_tree(root):
         raise Waiting("history", "git", "this tree has no git history to tell what the two "
                       "commits differ in")
@@ -2184,6 +2199,8 @@ def measured_changes(root, first, second, names):
             raise Refused(f"{name}: check_ties.py has no kind for it, so nothing says what its "
                           "figures measure")
         kinds.append(kind)
+    resolver = commit_ids.Resolver(root)
+    first, second = resolved(resolver, first), resolved(resolver, second)
     changed = set()
     for specs in dict.fromkeys(check_ties.pathspecs(kind.measured, kind.excluded)
                                for kind in kinds):
