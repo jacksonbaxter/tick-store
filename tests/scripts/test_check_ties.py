@@ -530,7 +530,9 @@ class Pinned(TieTest):
         # Review TD-4: a validator's key takes any SHA-256 under it, whatever the name, so only
         # the exact paths PIN_NAMES holds may be pinned there.
         source = REPO / FILES["fuzz"]
-        other = REPO / "results/fuzz-g3-0000aaaa0000.json"
+        # Named by a commit of the fixture's history, so the name's own id is no reason to
+        # refuse it and the pin's line is.
+        other = REPO / f"results/fuzz-g3-{RESULTS[:12]}.json"
         other.write_bytes(source.read_bytes() + b" ")
         self.commit_with_proofs("another fuzz file")
         pins = self.pins_for("fuzz")
@@ -541,7 +543,7 @@ class Pinned(TieTest):
         result = run_check(REPO, "--pins", str(pins))
         self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
         self.assertIn(f"check_ties: {STAND_IN_PIN} in the pins file pins "
-                      "fuzz-g3-0000aaaa0000.json, and check_ties.py lets only "
+                      f"{other.name}, and check_ties.py lets only "
                       f"{Path(FILES['fuzz']).name}", result.err)
         self.assertNotIn("pinned", result.said("results/" + other.name))
         self.assertIn("pinned under", result.said(FILES["fuzz"]))
@@ -856,19 +858,22 @@ class GitErrors(TieTest):
         git(copy, "commit", "-q", "-am", "later")
         self.assertIn("what assembled it changed since",
                       run_check(copy).said(FILES["roundtrip"]))
-        loose = copy / ".git" / "objects" / lost[:2] / lost[2:]
-        if not loose.is_file():
-            self.fail(f"the commit {lost} is not a loose object at {loose}, so this test cannot "
-                      "remove it: git packed it, though the copy's gc.auto is 0 and its "
-                      "maintenance.auto false (git count-objects -v: "
-                      f"{' '.join(git(copy, 'count-objects', '-v').split())})")
-        loose.unlink()
-        result = run_check(copy)
-        self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
-        said = result.said(FILES["roundtrip"])
-        self.assertIn("cannot compare: git ", said)
-        self.assertIn("exited 128", said)
-        self.assertNotIn("ok", said)
+        # First the commit's own tree, which `git log` of the file reads and the list of
+        # HEAD's history, which the commit ids are resolved through, does not; then the commit.
+        for lost_object in (git(copy, "rev-parse", f"{lost}^{{tree}}"), lost):
+            loose = copy / ".git" / "objects" / lost_object[:2] / lost_object[2:]
+            if not loose.is_file():
+                self.fail(f"the object {lost_object} is not loose at {loose}, so this test "
+                          "cannot remove it: git packed it, though the copy's gc.auto is 0 and "
+                          "its maintenance.auto false (git count-objects -v: "
+                          f"{' '.join(git(copy, 'count-objects', '-v').split())})")
+            loose.unlink()
+            result = run_check(copy)
+            self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)
+            said = result.said(FILES["roundtrip"])
+            self.assertIn("cannot compare: git ", said)
+            self.assertIn("exited 128", said)
+            self.assertNotIn("ok", said)
 
     def test_a_git_command_git_refuses_is_a_refusal(self):
         census = next(kind for kind in check_ties.KINDS if kind.name == "census")

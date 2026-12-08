@@ -218,8 +218,6 @@ HEX_WORD = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 # commit id of this repository, with what it is. An entry no scanned file but this one holds is
 # refused, so the list cannot outlive its words.
 NOT_IDS = (
-    ("0000aaaa0000", "a made-up commit in the name of a second G-3 file, in "
-                     "test_check_ties.py's pin tests"),
     ("0123456789ab", "a made-up commit, or its first twelve digits, in the script tests' "
                      "fixtures"),
     ("0123456789abcdef", "a made-up commit in a unit test's provenance fixture"),
