@@ -13,6 +13,7 @@ git on the repository they sit in, and requires every file of the decoy, its wor
 .git with HEAD, refs, config, index and objects, unchanged byte for byte.
 """
 
+import ast
 import contextlib
 import io
 import json
@@ -79,6 +80,159 @@ CLEARS = '["git", "rev-parse", "--local-env-vars"]'
 # Script tests that run git only through a helper that clears the variables itself, with why.
 # None today: each file that runs git clears them at its top.
 THROUGH_A_CLEARED_HELPER = {}
+
+# A git commit, merge, fetch or am starts a detached `git maintenance run --auto`, which can
+# still be writing under .git while a test removes the repository or copies it (docs/NOTES.md,
+# "A test that failed by chance"). These two settings in a repository stop it there.
+HELD_STILL = (("gc.auto", "0"), ("maintenance.auto", "false"))
+STARTS_MAINTENANCE = ("commit", "merge", "fetch", "am")
+# The files read: what check.sh runs as script and comparison tests, and the scripts they run.
+HELD_FILES = ("tests/scripts/test_*.py", "tests/compare/test_*.py", "scripts/*.py")
+
+
+def git_words(call):
+    """The string literals a call hands git, or None for a call that does not run git: one
+    whose command list starts with "git", or a helper with "git" in its name (git,
+    scratch_git, git_in, self.git)."""
+    for argument in call.args:
+        if (isinstance(argument, ast.List) and argument.elts
+                and isinstance(argument.elts[0], ast.Constant) and argument.elts[0].value == "git"):
+            return [e.value for e in argument.elts if isinstance(e, ast.Constant)
+                    and isinstance(e.value, str)]
+    name = getattr(call.func, "id", None) or getattr(call.func, "attr", "")
+    if "git" not in name:
+        return None
+    return [a.value for a in call.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+
+
+def setting_of(words):
+    """The (name, value) a `git config <name> <value>` call sets, or None."""
+    if "config" in words:
+        index = words.index("config")
+        if tuple(words[index + 1:index + 3]) in HELD_STILL:
+            return tuple(words[index + 1:index + 3])
+    return None
+
+
+def call_name(call):
+    return getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+
+
+def unheld_repositories(text, name="<text>"):
+    """Each place in a file's text where a repository is made, then committed to, merged into,
+    fetched into or applied to with `git am`, before both of HELD_STILL are set, as
+    "<name>: <function>: ... lacks <setting> ... (line <line>)".
+
+    It reads the literal words of git calls, not which repository each names. A `git init`
+    in a file that starts maintenance anywhere is followed in its own function by both settings
+    and by no such call before them. A `git clone` after which its function starts maintenance
+    is the same. A function of the file that runs such a git call itself, or that sets both
+    settings and nothing else, counts as its call does. A string that runs `git init` or
+    `git clone` and then such a git command sets both with `git config` between the two."""
+    tree = ast.parse(text)
+    problems = []
+    functions = [node for node in ast.walk(tree)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+    def own_calls(scope):
+        """The calls in scope that are not inside a function defined within it."""
+        found, stack = [], list(ast.iter_child_nodes(scope))
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if isinstance(node, ast.Call):
+                found.append(node)
+            stack.extend(ast.iter_child_nodes(node))
+        return found
+
+    qualnames = {}
+
+    def name_functions(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if not isinstance(child, ast.ClassDef):
+                    qualnames[child] = prefix + child.name
+                name_functions(child, f"{prefix}{child.name}.")
+            else:
+                name_functions(child, prefix)
+
+    name_functions(tree, "")
+    starters, holders = set(), set()
+    for function in functions:
+        words = [git_words(call) for call in own_calls(function)]
+        if any(w and any(word in STARTS_MAINTENANCE for word in w) for w in words):
+            starters.add(function.name)
+        body = [s for s in function.body if not (isinstance(s, ast.Expr)
+                                                 and isinstance(s.value, ast.Constant))]
+        settings = [setting_of(git_words(s.value) or []) if isinstance(s, ast.Expr)
+                    and isinstance(s.value, ast.Call) else None for s in body]
+        if body and None not in settings and set(settings) == set(HELD_STILL):
+            holders.add(function.name)
+
+    def kind(call):
+        words = git_words(call)
+        if words is not None:
+            if any(word in STARTS_MAINTENANCE for word in words):
+                return "starts"
+            if setting_of(words):
+                return setting_of(words)
+            if "init" in words:
+                return "init"
+            if "clone" in words:
+                return "clone"
+        if call_name(call) in starters:
+            return "starts"
+        if call_name(call) in holders:
+            return "holds"
+        return None
+
+    file_starts = any(kind(call) == "starts" for call in ast.walk(tree)
+                      if isinstance(call, ast.Call))
+    for scope in (tree, *functions):
+        calls = sorted(((call.lineno, call.col_offset, kind(call)) for call in own_calls(scope)
+                        if kind(call)), key=lambda c: c[:2])
+        where = qualnames.get(scope, "<module>")
+        for index, (line, _, what) in enumerate(calls):
+            if what not in ("init", "clone"):
+                continue
+            later = [k for _, _, k in calls[index + 1:]]
+            before = later[:later.index("starts")] if "starts" in later else later
+            if what == "clone" and "starts" not in later:
+                continue
+            if what == "init" and not file_starts:
+                continue
+            have = set(HELD_STILL) if "holds" in before else {k for k in before
+                                                                  if k in HELD_STILL}
+            for setting in HELD_STILL:
+                if setting not in have:
+                    problems.append(f"{name}: {where}: a repository made by git {what} "
+                                    f"lacks {setting[0]} {setting[1]} before git starts "
+                                    f"maintenance in it (line {line})")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            script = "{}".join(part.value for part in node.values
+                               if isinstance(part, ast.Constant))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            script = node.value
+        else:
+            continue
+        script = script.replace("\\\n", " ")
+        made = re.search(r"\bgit (init|clone)\b", script)
+        if not made:
+            continue
+        starts = re.search(r"\bgit\b[^\n]*?\s(" + "|".join(STARTS_MAINTENANCE) + r")\s",
+                           script[made.end():])
+        if not starts:
+            continue
+        between = script[made.end():made.end() + starts.start()]
+        for setting in HELD_STILL:
+            if not re.search(r"\bconfig\s+" + re.escape(setting[0]) + r"\s+" + setting[1] + r"\b",
+                             between):
+                problems.append(f"{name}: a script's git {made.group(1)}: a repository lacks "
+                                f"{setting[0]} {setting[1]} before git starts maintenance in it "
+                                f"(line {node.lineno})")
+    return list(dict.fromkeys(problems))
 
 # prepare_tree() pointed at a small source repository: it clones, fetches and resets, then
 # stops at the fetched sources the source repository lacks.
@@ -267,6 +421,105 @@ git -C "{made}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \\
                 with self.assertRaisesRegex(RuntimeError, "cleared first"):
                     prove_checks.main(["--list"])
 
+
+class HeldStill(unittest.TestCase):
+    """Review R18-1: every repository a test makes and commits to, merges into, fetches into or
+    applies to with `git am`, and each the scripts make so, has gc.auto 0 and maintenance.auto
+    false before the first of these, which would start git's detached maintenance in it."""
+
+    def test_every_repository_made_and_committed_to_is_held_still(self):
+        files = sorted(path for pattern in HELD_FILES for path in REPO_ROOT.glob(pattern))
+        made = 0
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            made += sum(1 for call in ast.walk(ast.parse(text)) if isinstance(call, ast.Call)
+                        and {"init", "clone"} & set(git_words(call) or ()))
+            with self.subTest(file=path.name):
+                problems = unheld_repositories(text, path.relative_to(REPO_ROOT).as_posix())
+                if problems:
+                    self.fail("\n".join(problems))
+        # Not passed by reading nothing: the git init and git clone calls it found.
+        self.assertGreater(made, 20)
+
+    def assert_problems(self, text, expected):
+        self.assertEqual(unheld_repositories(text, "t.py"), expected)
+
+    def test_a_repository_committed_to_with_neither_setting_is_named_with_both(self):
+        self.assert_problems('def make(root):\n'
+                             '    git(root, "init", "-q")\n'
+                             '    git(root, "commit", "-q", "-m", "one")\n',
+                             ["t.py: make: a repository made by git init lacks gc.auto 0 before "
+                              "git starts maintenance in it (line 2)",
+                              "t.py: make: a repository made by git init lacks maintenance.auto "
+                              "false before git starts maintenance in it (line 2)"])
+
+    def test_one_setting_alone_or_a_setting_after_the_commit_is_named(self):
+        self.assert_problems('def make(root):\n'
+                             '    git(root, "init", "-q")\n'
+                             '    git(root, "config", "gc.auto", "0")\n'
+                             '    commit(root)\n'
+                             '    git(root, "config", "maintenance.auto", "false")\n'
+                             'def commit(root):\n'
+                             '    subprocess.run(["git", "-C", str(root), "commit", "-q"])\n',
+                             ["t.py: make: a repository made by git init lacks maintenance.auto "
+                              "false before git starts maintenance in it (line 2)"])
+
+    def test_a_repository_whose_commits_are_in_other_functions_is_held_too(self):
+        self.assert_problems('class T:\n'
+                             '    def setUp(self):\n'
+                             '        scratch_git(self.root, "init", "-q")\n'
+                             '    def test(self):\n'
+                             '        scratch_git(self.root, "merge", "side")\n',
+                             ["t.py: T.setUp: a repository made by git init lacks gc.auto 0 "
+                              "before git starts maintenance in it (line 3)",
+                              "t.py: T.setUp: a repository made by git init lacks "
+                              "maintenance.auto false before git starts maintenance in it "
+                              "(line 3)"])
+
+    def test_both_settings_directly_or_through_a_helper_hold_it(self):
+        self.assert_problems('def hold(root):\n'
+                             '    """Doc."""\n'
+                             '    git(root, "config", "gc.auto", "0")\n'
+                             '    git(root, "config", "maintenance.auto", "false")\n'
+                             'def make(root, other):\n'
+                             '    git(root, "init", "-q")\n'
+                             '    hold(root)\n'
+                             '    git(root, "commit", "-q")\n'
+                             '    subprocess.run(["git", "init", str(other)])\n'
+                             '    subprocess.run(["git", "-C", str(other), "config", "gc.auto", '
+                             '"0"])\n'
+                             '    subprocess.run(["git", "-C", str(other), "config", '
+                             '"maintenance.auto", "false"])\n'
+                             '    git(other, "am", "a.patch")\n', [])
+
+    def test_a_clone_is_held_where_its_function_then_fetches(self):
+        self.assert_problems('def tree():\n'
+                             '    git_in(SOURCE, "clone", "-q", "a", "b")\n'
+                             '    git_in(TREE, "fetch", "-q", "origin")\n'
+                             'def read():\n'
+                             '    git(ROOT, "clone", "-q", "--depth", "1", "a", "c")\n'
+                             '    git(ROOT, "log")\n',
+                             ["t.py: tree: a repository made by git clone lacks gc.auto 0 before "
+                              "git starts maintenance in it (line 2)",
+                              "t.py: tree: a repository made by git clone lacks maintenance.auto "
+                              "false before git starts maintenance in it (line 2)"])
+
+    def test_a_file_that_never_starts_maintenance_needs_neither(self):
+        self.assert_problems('def make(root):\n'
+                             '    git(root, "init", "-q")\n'
+                             '    git(root, "add", "-A")\n', [])
+
+    def test_a_script_in_a_string_is_held_by_its_config_lines(self):
+        made = " ".join(("git", "init", '-q "{made}" &&\n'))
+        unheld = f'SCRIPT = f"""\n{made}git -C "{{made}}" -c x=y \\\\\n    commit -q -m m\n"""\n'
+        self.assert_problems(unheld, [
+            "t.py: a script's git init: a repository lacks gc.auto 0 before git starts "
+            "maintenance in it (line 1)",
+            "t.py: a script's git init: a repository lacks maintenance.auto false before git "
+            "starts maintenance in it (line 1)"])
+        held = unheld.replace("git -C", 'git -C "{made}" config gc.auto 0 &&\n'
+                              'git -C "{made}" config maintenance.auto false &&\ngit -C')
+        self.assert_problems(held, [])
 
 if __name__ == "__main__":
     unittest.main()
