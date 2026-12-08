@@ -8614,11 +8614,31 @@ now keeps the record by a key of the content it proves
   counts for nothing, and every fault is proven again. `source_commit` stays in the record, as
   before, for its reader: the README's proofs paragraph prints it. The lines that name the key
   give its first 12 hex digits and the source commit.
-- **What it is blind to.** What the commit key was blind to: the five excluded classes. Each
-  fault's fingerprint holds what of them made its verdict: its fields and patch, the code of its
-  mutation and of the prover's verdict path, the committed content of each file its patch edits
-  and of each file its mutation's code names by its whole path. A mutation that finds its file
-  by a pattern holds no file's content.
+- **What it is blind to.** The history. The key holds the keyed files' modes, blobs and paths
+  at HEAD and nothing of the history, so a record is kept at any commit whose keyed tree is the
+  same, whatever its history, where the commit key kept it only at the commit it named and at
+  descendants that changed excluded paths alone. The rewrite is the case: `7880c813e`, the first
+  tip of this history, has the earlier tip's tree, and CI's repo jobs failed four steps there,
+  `py-scripts`, `check-ties`, `render-check` and `writeup-check` (run 47541936525, the entry
+  above), so a record kept by content and made at the earlier tip would have been kept at a
+  commit where those steps' baselines fail. The prover, asked to prove a fault there, runs the
+  baseline first and says BASELINE FAILED; a stored verdict is not run again. The steps that read
+  the history, `check-ties`, `render-check` and `writeup-check`, and the record's own rule,
+  `check-ties` holding the record's content key to HEAD's (`key_problems` in
+  `scripts/check_ties.py`), run in the same `scripts/check.sh`, whose `ALL_STEPS` lists all
+  three and which CI's repo jobs call with them. So a passing run of `check.sh` at a commit shows
+  the baselines there and the record kept there together; the record read alone does not show
+  the baselines. The record carries the commit it was made at, `source_commit`, as information:
+  nothing decides by it, and `check-ties` only resolves it. I chose to keep the history out of
+  the key, because a key that holds commit ids is what a rewrite voids. The five excluded
+  classes are outside the key, as they were outside the commit key, and each fault's fingerprint
+  holds what of them made its verdict: its fields and patch, the code of its mutation and of the
+  prover's verdict path, the committed content of each file its patch edits, and of each tracked
+  file whose whole path stands as a string literal with no space in the code of its mutation or
+  of a function of the prover that code reaches. A file a mutation reaches through a module
+  constant, as `scripts/commit_ids.csv` through `COMMIT_MAP`, or finds by a pattern adds nothing
+  to the fingerprint; the map is a keyed file, held by the content key instead
+  ([R16-1, R16-5](REVIEW.md#the-outside-read-of-the-content-key-r16)).
 - **`check-ties`.** The record is the same only if it is of the prover's schema, its
   `content_key` equals the key the prover's own function computes from HEAD's tree, and no keyed
   path differs from HEAD or is new, as the old comparison against the work tree saw them. It
@@ -8674,6 +8694,146 @@ now keeps the record by a key of the content it proves
   "a record of the old schema tick-store-check-proofs-1, kept by the id of the commit it names".
   The whole proof is made again at the head that holds this fix, and that record is the one
   published.
+
+### The outside read of the commit ids' fix (R15)
+
+2026-12-08. An outside reader read the nine commits of the commit ids' repair, `8301cef` to
+`ceaaadd`, from a clone of its own and from a clone of my checkout that still holds the earlier
+commits. It held the map row for row against its own rebuild, and the resolver, the check's
+rules and the callers under every case it tried, and blocked the merge for one finding, with two
+more to fix and five notes ([R15-1 to R15-8](REVIEW.md#the-outside-read-of-the-commit-ids-fix-r15)).
+
+- **Two faults judged on what the store held (R15-1).** `render-fuzz-entry-bypassed` was judged
+  on `render-check` and `writeup-commit-unresolved` on `writeup-check`, each against the real
+  files' ids. Where a branch reaching the earlier commits lies in the checkout the prover clones,
+  git takes those ids as they stand, so G-3's validator run directly and the essay's unresolved
+  `git diff` pass, and the reader's run there gave both "baseline True, exit 0, UNDETECTED". The
+  prover clones every local branch of the checkout it runs in, and my own checkout has branches
+  that reach the earlier commits. Both faults are now judged on `py-scripts`, by tests that make
+  up their ids: `render-fuzz-entry-bypassed` by a new test that runs `render_results.py`'s own
+  call of G-3's validator on a repository of its own, where an earlier id is tied through its row
+  and a commit merely in the store is refused, so `check_fuzz.py` run directly fails it both
+  ways; `writeup-commit-unresolved` by the essay's test of an exception at an earlier id, which
+  fails when git is handed that id as it stands. The patches are unchanged (`cda4ee6`).
+- **The same question for the other new faults.** Of the twelve faults of the commit ids'
+  repair, the eight of the proof record's content key and the three the repair re-fitted
+  (`ties-stray-pin-accepted`, `ties-pin-any-listed-name`, `ties-git-error-passes`), six are judged
+  by tests that read this tree: `ids-row-commit-not-in-history`, `ids-row-tree-false`,
+  `ids-row-uncited`, `ids-form-of-two-rows`, `ids-results-commit-unresolved` and
+  `ids-script-word-unlisted`, each a change to the real map or files that a test of
+  `tests/scripts/test_commit_ids.py`'s `RealTree` finds. The other seventeen, the two above as
+  they are judged now among them, are judged by tests on repositories they make and ids they
+  make up, so the store of the checkout cannot move their verdicts. The six gave PROVEN again in a clone that also holds the earlier commits.
+- **A row that sends a commit of this history elsewhere (R15-2).** A row whose id is itself a
+  form of a commit of HEAD's history passed every rule of the map and sent that commit to the
+  row's. `check-ties` now refuses such a row with a line of its own, and `scripts/commit_ids.py`
+  refuses to answer through it, with its own reason, so a caller that never runs the map check is
+  not sent elsewhere either. Only HEAD's history counts: the earlier commits in a checkout's
+  store leave the map as it is. No row is such a form. The resolver's test of a row winning over
+  the history now takes an earlier id that shares HEAD's first seven digits, since a row for
+  HEAD's own short form is now refused; it still shows a row deciding a form both match. Faults
+  `ids-row-over-history-resolved` and `ties-row-over-history-unheld` (`8818642`).
+- **Five rules no test caught (R15-3).** The reader took each out alone and ran four test files.
+  I took each out alone at `6af766a` and ran every test file of the `py-scripts` step: none
+  failed, for any of the five. Each now has a test on a made-up repository that fails without it,
+  and a fault judged by that test on `py-scripts`: `ties-pinned-commit-not-held` and
+  `ties-pinned-name-not-held`, a pinned file's commit and the id in its name must resolve;
+  `ties-name-kinds-drop-bench-diag`, the id in a bench or diag file's name must;
+  `ties-shallow-refusal-unjudged`, a shallow clone refuses an id the resolver refuses, a form of
+  two rows; and `writeup-resolver-error-passes`, the essay waits, naming what failed, when the
+  resolver's git command fails (`3ded4e3`).
+- **The smaller ones (R15-4, R15-6, R15-8).** In a shallow clone, G-3's entry now prints the
+  resolver's reason where the resolver refused, a form of two rows or a row with a false tree,
+  which no want of history explains; `check_fuzz.py`'s exit, 3, stands. Where a branch or a tag
+  shares a form's name, git reads the ref first, and the resolver's reason now says the form is a
+  ref's name, not taken for an id, where it said no commit held has that id; its docstring no
+  longer says a tag is peeled for a form, which the code never did. `check-ties` names a missing
+  `scripts/commit_ids.csv` in a line of its own where an id is refused for want of it, and the
+  essay's check, where the page exists and tokens wait, prints what each waits on with its
+  reason, the resolver's among them. Faults `render-entry-shallow-reason-hidden`,
+  `ids-ref-name-said-absent`, `ties-missing-map-unnamed` and `writeup-wait-reason-hidden`
+  (`10dc49e`). With the missing map's line I had also added a term, which changed nothing, to the
+  line that decides `check_ties.py`'s refusal; that stopped `ties-stray-pin-accepted`'s patch from
+  applying, and the line is as it was again (`8e39116`).
+- **What the strict scan does not hold (R15-5).** Besides an id in digits alone and a word in
+  prose, the scan of the strict folders does not hold an id glued to a letter or a digit before
+  or after it, which is no whole hex word; an id in upper case; an id of the letters a to f
+  alone; and an id in a tracked file's name, as it reads the files' text, not their names. Those
+  are held by their rows only. I did not widen the scan; `check_ties.py`'s docstring and
+  docs/checks.md say the same.
+- **Faults shown by hand.** In clones under `build/`, through `prove_checks.py --only`:
+  `render-fuzz-entry-bypassed` and `writeup-commit-unresolved` gave "baseline True, exit 1,
+  PROVEN" at `8e39116` in a clone that also holds the earlier commits, under a local branch
+  fetched into that clone alone, where `control-comment-only` gave UNDETECTED; and PROVEN again
+  at `c61f144`, whose content key, `339f40be47c7`, is this head's, in a clone of this history
+  alone. The six faults of the survey above gave PROVEN at `6af766a` in a clone that holds the
+  earlier commits, the control UNDETECTED. Each of the other eleven new faults of this entry was
+  applied by hand to the tree before its commit and found by the test its expected string names;
+  the prover's own run of them waits for the full re-proof. The record itself is not written
+  here.
+- **Commits that fail a check (R15-7).** "Commits that fail a check, this pass" in "Commit ids
+  written before the rewrite (R13)" leaves out that `check-ties` fails at every commit of that
+  pass, `8301cef` refusing 31 files as at `7880c813e` and `85071f3` to `ceaaadd` on
+  `results/check-proofs.json` alone, "differs": its kind takes the whole tree, so every change
+  moves it, and it waits for the record to be proven again. So it fails at every commit of the
+  content key's pass, `286f963` to `92e0ead`, as that entry says, and at every commit of this
+  one. At `cda4ee6`, `py-scripts`, `render-check` and `writeup-check` pass. At `8818642`,
+  `3ded4e3` and `10dc49e`, which list new faults, README.md and WRITEUP.md still count 736, so
+  `render-check` and `writeup-check` fail, and `py-scripts` with the tests that run them, until
+  `1139d8c` renders them. At `10dc49e` and `1139d8c`, `ties-stray-pin-accepted`'s patch does not
+  apply, so `py-scripts` fails its test of every listed patch, until `8e39116`. At `3f34a88`,
+  which lists the four faults of R16, the pages count 747, so `render-check`, `writeup-check`
+  and `py-scripts` fail again, until `c61f144` renders them. In the content key's pass,
+  `2e4b974` fails `py-scripts`, `render-check` and `writeup-check` until `6af766a`, as its entry
+  says. Every other patch under `faults/` applies at each of this pass's commits, and
+  `check_hygiene.py` passes at each.
+- **Pages rendered again.** The eleven faults raise the count of listed faults README.md and
+  WRITEUP.md print from 736 to 747, and the README's count of faults with no run in the record
+  from 637 to 648. `render_results.py` and `render_writeup.py` wrote both pages, and nothing else
+  on them moved (`1139d8c`).
+- **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
+  commit, 0 no kind, 0 refused, 0 unjudged", the one that differs being
+  `results/check-proofs.json`, which waits for the whole proof at the head that holds these
+  fixes. `render-check` gives "tied: nothing fuzzed changed since 8616263b7561" and
+  `writeup-check` "WRITEUP.md is current: 365 tokens, 4,060 words". No results file or measured
+  source changed.
+
+### The outside read of the content key (R16)
+
+2026-12-08. A second outside reader read the five commits of the proof record's content key,
+`286f963` to `92e0ead`, and blocked the merge on one false sentence of the documents, not on the
+code; it found one more thing to fix and six notes, and 25 of the 25 claims it checked held
+([R16-1 to R16-8](REVIEW.md#the-outside-read-of-the-content-key-r16)).
+
+- **The key is blind to the history (R16-1).** The entry of R14 and docs/checks.md said the
+  content key's blind spots were the five excluded classes alone. It is also blind to the
+  history. Both now say so, with the rewrite as the case, and say that the steps that read the
+  history and `check-ties`' rule for the record run in the same `scripts/check.sh`, and that the
+  record's `source_commit` is information. I kept the key as it is: a key that holds commit ids
+  is what a rewrite voids.
+- **Rules no test held (R16-2 to R16-4).** The NUL that ends each entry of the key, the
+  return-code check of `keyed_files`, `check_ties.py`'s turning a key it cannot read into a
+  refusal, and its early return for a kind kept by content: each taken out alone left the tests
+  passing. Each now has a test and a fault judged by it on `py-scripts`:
+  `prover-key-entry-end-dropped`, `prover-key-git-failure-unraised`,
+  `ties-proofs-key-error-unrefused` and `ties-proofs-commit-decides` (`3f34a88`). The first is a
+  patch whose change touches no line the three patches that hold that line as context edit.
+  The pages count 751 listed faults and 652 with no run in the record (`c61f144`). Through
+  `prove_checks.py --only`, in a clone of this history alone under `build/`, the first two gave
+  "baseline True, exit 1, PROVEN" at `c61f144`; the other two were applied by hand to the tree
+  before their commit and found by the test their expected string names, and the prover's own
+  run of them waits for the full re-proof. The record itself is not written here.
+- **What a fingerprint holds (R16-5).** The prover's docstrings, docs/TASKS.md, the entry of
+  R14 and R14-3 now say what `code_of` takes: a tracked file's whole path as a string literal
+  with no space in the mutation's code or a function of the prover it reaches. The map, which
+  four faults reach through `COMMIT_MAP`, adds nothing to their fingerprints and is held by the
+  content key instead.
+- **REVIEW's R14 (R16-6).** Its opening now names R12-1, which R14-3 finishes, and R14-4 gives
+  the runner whose count it spoke of as my own account of a tool outside the repository.
+- **Not changed (R16-7, R16-8).** `2e4b974`'s failures are in the list of R15. A fault judged on
+  `check-ties`, or on `render-check` where the README is rendered from the record, has BASELINE
+  FAILED until a record of the current key is committed, so the full re-proof needs a second
+  pass for those.
 
 ## Process notes
 

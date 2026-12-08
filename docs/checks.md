@@ -241,18 +241,24 @@ git: to the commit itself where it is HEAD or an ancestor of HEAD, or, where the
 exactly one row of `scripts/commit_ids.csv`, the row's `cited_id` or a prefix of it of at least 7
 hex digits, to that row's commit, which must be HEAD or an ancestor of HEAD and have the row's
 tree. A row wins over the history for a form it matches. Anything else is refused with its
-reason: a form of two rows, a row whose commit is outside HEAD's history or has another tree, and
-a commit merely in the store, on another branch or left by the rewrite, which a fresh clone would
-not hold. `check_ties.py` resolves each results file's commit and each pin's before it asks git
+reason: a form of two rows, a row whose commit is outside HEAD's history or has another tree, a
+row whose own id is a form of a commit of HEAD's history, which would send that commit elsewhere,
+and a commit merely in the store, on another branch or left by the rewrite, which a fresh clone
+would not hold. A form that is also a ref's name, which git reads first, is not taken for an id,
+and the reason says so. `check_ties.py` resolves each results file's commit and each pin's before it asks git
 anything, and names the id as the file carries it. `render-check` runs G-3's validator,
 `scripts/check_fuzz.py`, unchanged, through `scripts/check_fuzz_resolved.py`, which hands its git
 calls the resolved commit and answers one the resolver refuses as git answers for a commit it
-does not hold, so `check_fuzz.py` prints its own refusal. `writeup-check` resolves the two
-commits it compares before `git diff`. `check-ties` also holds the map, a line for each problem:
+does not hold, so `check_fuzz.py` prints its own refusal, with the resolver's reason beside it,
+in a shallow clone too where the resolver refused. `writeup-check` resolves the two commits it
+compares before `git diff`, and where the page exists and a token waits, it prints what the
+token waits on with the reason. `check-ties` also holds the map, a line for each problem:
 it is well formed (the header `cited_id,commit,tree`, three columns, the hex lengths, sorted, no
 id twice, no row's id a form of another's); each row's commit is in HEAD's history with the row's
-tree; each row's id stands as a whole word in a tracked file other than the map, so no row stays
-that nothing cites; and no hex word of a tracked text file is a form of two rows. Where an id must
+tree; no row's id is a form of a commit of HEAD's history; each row's id stands as a whole word
+in a tracked file other than the map, so no row stays that nothing cites; and no hex word of a
+tracked text file is a form of two rows. A missing map is named in a line of its own where an
+id is refused for want of it. Where an id must
 resolve, each that does not fails: a commit key's value anywhere in a results file, the id in a
 results file's name where its kind's pattern carries one, the id in each name a pin of the pins
 file gives, and every hex word of 7 to 40 characters holding a letter and a digit, not after `0x`, in the
@@ -263,7 +269,10 @@ reason, and an entry no scanned file holds fails. In a shallow clone a commit th
 cuts short of is not judged, as before the map, and in an exported tree only the map's form is
 held. What it does not check: that an earlier commit had the tree its row gives, which only the
 earlier history can show; an id written in digits alone, or a hex word in prose, which cannot be
-told from a number or a word, so such an id is held through its row only; and the scripts run by
+told from a number or a word, so such an id is held through its row only; under the strict
+folders, an id glued to a letter or a digit before or after it, an id in upper case, an id of the
+letters a to f alone, and an id in a tracked file's name, as the scan reads the files' text, so
+those too are held through their rows only; and the scripts run by
 hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`,
 `scripts/gate_results.py` and `scripts/diag_summary.py`, which do not resolve through the map.
 
@@ -280,9 +289,27 @@ record, the last commit that changed a keyed file, for its reader: the README's 
 prints it. `check-ties` holds the record the same only if its key equals the one the prover's
 own function computes from HEAD's tree and no keyed path differs from HEAD or is new; otherwise
 it differs, with a line that says which. Its `source_commit` must still resolve, as every commit
-a results file names, but no longer decides. What the key is blind to is what the commit was
-blind to: the five excluded classes; each fault's fingerprint holds what of them made its
-verdict. `prove_checks.py --key` prints the key and the source commit, and `--fingerprints` each
+a results file names, but no longer decides: the record carries it as information, and
+`check-ties` only resolves it. The key is blind to the history: it holds the keyed files' modes,
+blobs and paths at HEAD and nothing else, so a record is kept at any commit whose keyed tree is
+the same, whatever its history. At `7880c813e`, the first tip of this history, whose tree is the
+earlier tip's, CI's repo jobs failed `py-scripts`, `check-ties`, `render-check` and
+`writeup-check`, so a record kept by content and made at the earlier tip would have been kept
+where those baselines fail; the prover, asked to prove a fault there, says BASELINE FAILED, and
+a stored verdict is not run again. The steps that read the history, `check-ties`,
+`render-check` and `writeup-check`, and `check-ties`' rule that the record's key is HEAD's
+(`key_problems` in `scripts/check_ties.py`) run in the same `scripts/check.sh`, whose
+`ALL_STEPS` lists all three, so a passing run of it at a commit shows the baselines there and
+the record kept there together; the record read alone does not show the baselines. I chose to
+keep the history out of the key, because a key that holds commit ids is what a rewrite voids.
+The five excluded classes are outside the key, and each fault's fingerprint holds its fields and
+patch, the code of its mutation and of the prover's verdict path, the committed content of each
+file its patch edits, and of each tracked file whose whole path stands as a string literal with
+no space in the code of its mutation or of a function of the prover that code reaches. A file a
+mutation reaches through a module constant, as `scripts/commit_ids.csv` through `COMMIT_MAP`, or
+finds by a pattern adds nothing to the fingerprint; the map is a keyed file, held by the content
+key instead.
+`prove_checks.py --key` prints the key and the source commit, and `--fingerprints` each
 listed fault's fingerprint as the prover, run as a program, holds it; neither proves anything.
 
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
