@@ -3170,12 +3170,18 @@ FAULTS = (
     Fault("ties-proofs-old-schema-passes", "py-scripts", "check_ties.py passes a proof record "
           "of the old schema, kept by its commit and holding no content key", CHECK_FAILED,
           "FAIL: test_a_record_of_the_old_schema_differs (__main__.ProofsByContent"),
-    Fault("render-fuzz-entry-bypassed", "render-check", "render_results.py runs G-3's validator, "
+    # These two are judged by tests that make up their ids. Judged on render-check and
+    # writeup-check, against the real files' ids, each verdict hung on what the store of the
+    # checkout the prover clones held beside this history: where a branch reaching the earlier
+    # commits lay there, git took those ids as they stand, and neither fault was detected.
+    Fault("render-fuzz-entry-bypassed", "py-scripts", "render_results.py runs G-3's validator, "
           "check_fuzz.py, directly, not through the entry that resolves the commit it hands git",
-          EXIT_RENDER_REFUSED, f"{G3_FORM} is in no commit of this checkout's full history"),
-    Fault("writeup-commit-unresolved", "writeup-check", "render_writeup.py hands git the two "
+          CHECK_FAILED, "FAIL: test_render_results_ties_g3_s_file_through_the_entry "
+          "(__main__.EntryTest"),
+    Fault("writeup-commit-unresolved", "py-scripts", "render_writeup.py hands git the two "
           "commits it compares as the results files name them, not as the resolver resolves "
-          "them", CHECK_FAILED, "waiting, by kind of file: history (git) 2"),
+          "them", CHECK_FAILED, "FAIL: test_an_exception_at_an_earlier_id_is_compared_at_its_row_s_"
+          "commit (__main__.Commits"),
     # The essay's render, scripts/render_writeup.py, and its step.
     Fault("writeup-typed-number-unchecked", "py-scripts", "render_writeup.py lets a number typed "
           "in the essay's template through", CHECK_FAILED,

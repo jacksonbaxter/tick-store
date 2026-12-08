@@ -13,8 +13,10 @@ through the entry, where check_fuzz.py alone, which never asks whether a commit 
 history, passes it.
 """
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -176,6 +178,22 @@ class EntryTest(unittest.TestCase):
 
     def test_render_results_runs_g3_s_validator_through_the_entry(self):
         self.assertEqual(render_results.CHECK_FUZZ, ENTRY)
+
+    def test_render_results_ties_g3_s_file_through_the_entry(self):
+        # render_results.py's own call of G-3's validator, on this repository's made-up ids, so
+        # the verdict does not hang on which earlier commits the checkout's store holds: an
+        # earlier id is tied through its row, and a commit merely in the store is refused.
+        for commit, expected in ((EARLIER, check_fuzz.EXIT_OK),
+                                 (self.stray, check_fuzz.EXIT_INVALID)):
+            with self.subTest(commit=commit[:12]):
+                path = self.dir / f"fuzz-g3-{commit[:12]}.json"
+                path.write_text(json.dumps(document_at(commit), indent=1), encoding="utf-8")
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = render_results.validate(
+                        [path], None, render_results.CHECK_FUZZ,
+                        ("--cmake", str(self.cmake), "--repo", str(self.repo)), echo=True)
+                self.assertEqual(code, expected, out.getvalue() + err.getvalue())
 
 
 if __name__ == "__main__":
