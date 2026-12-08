@@ -552,6 +552,73 @@ def inject_data_file():
     add_file("12302019.NASDAQ_ITCH50", b"\x00\x0cS")
 
 
+# scripts/commit_ids.csv, the map from each cited commit id of the earlier history to this
+# history's commit with the same tree. An id that names nothing is made when a fault runs, so
+# no hex word here is one the scan of scripts/ would have to judge.
+COMMIT_MAP = "scripts/commit_ids.csv"
+# G-3's commit, which the results files cite in a 12-digit form of its 40-digit row.
+G3_FORM = "8616263b7561"
+
+
+def made_up_id(seed, length=40):
+    """A hex id no object of this repository has: a digest of the seed."""
+    return hashlib.sha256(seed.encode()).hexdigest()[:length]
+
+
+def edit_map_rows(change):
+    """The map's rows, as lists of their three cells, through `change`, written back sorted."""
+    target = TREE / COMMIT_MAP
+    header, *lines = target.read_text(encoding="utf-8").splitlines()
+    rows = [line.split(",") for line in lines]
+    change(rows)
+    target.write_text("\n".join([header, *sorted(",".join(row) for row in rows)]) + "\n",
+                      encoding="utf-8")
+
+
+def map_row_commit_not_in_history():
+    """The first row names a commit this history does not have."""
+    def change(rows):
+        rows[0][1] = made_up_id("a commit no history here holds")
+    edit_map_rows(change)
+
+
+def map_row_tree_false():
+    """The first row gives the second row's tree as its commit's."""
+    def change(rows):
+        rows[0][2] = rows[1][2]
+    edit_map_rows(change)
+
+
+def map_row_uncited():
+    """A row for an id no file cites, at the first row's commit and tree, which hold."""
+    def change(rows):
+        rows.append([made_up_id("an id no file cites"), rows[0][1], rows[0][2]])
+    edit_map_rows(change)
+
+
+def map_form_of_two_rows():
+    """A second row whose id starts as G-3's does, so the form the results files cite is a form
+    of two rows."""
+    def change(rows):
+        (row,) = [row for row in rows if row[0].startswith(G3_FORM)]
+        rows.append([G3_FORM + made_up_id("a second row for G-3's form", 28), row[1], row[2]])
+    edit_map_rows(change)
+
+
+def results_commit_resolves_neither_way():
+    """The coverage summary's commit, an id that names nothing here and has no row."""
+    edit_json("results/coverage.json",
+              lambda document: document.update(commit=made_up_id("a commit nothing names", 12)))
+
+
+def script_hex_word_unlisted():
+    """A hex word in a script's comment that names nothing here, has no row and NOT_IDS does
+    not list."""
+    target = TREE / "scripts" / "commit_ids.py"
+    target.write_text(target.read_text(encoding="utf-8")
+                      + f"# {made_up_id('a hex word in a script', 12)}\n", encoding="utf-8")
+
+
 @dataclass(frozen=True)
 class Fault:
     id: str
@@ -3025,6 +3092,44 @@ FAULTS = (
     Fault("ties-measured-code-changed", "check-ties", "a library source changed after the "
           "commit every results file names", CHECK_FAILED,
           "what it measures changed since: src/itch/frame.cpp"),
+    # Review R13: each cited commit id resolves through scripts/commit_ids.csv, which check-ties
+    # holds. Until results/check-proofs.json is proven again at this code, check-ties fails on
+    # that file alone, so a fault the step would find has no passing baseline there; the real
+    # tree's own tests in tests/scripts/test_commit_ids.py find these instead.
+    Fault("ids-row-commit-not-in-history", "py-scripts", "a row of the map naming a commit this "
+          "history does not have", CHECK_FAILED,
+          ", which this checkout does not hold", mutate=map_row_commit_not_in_history),
+    Fault("ids-row-tree-false", "py-scripts", "a row of the map giving another commit's tree as "
+          "its commit's", CHECK_FAILED, ", not the row's ", mutate=map_row_tree_false),
+    Fault("ids-row-uncited", "py-scripts", "a row of the map for an id no file cites",
+          CHECK_FAILED, "stands as a whole word in no tracked file but the map: no file cites "
+          "it, so it has no row", mutate=map_row_uncited),
+    Fault("ids-form-of-two-rows", "py-scripts", "a second row whose id starts as G-3's does, so "
+          "the form the results files cite names no one commit", CHECK_FAILED,
+          f"{G3_FORM} is a form of 2 rows of {COMMIT_MAP}", mutate=map_form_of_two_rows),
+    Fault("ids-results-commit-unresolved", "py-scripts", "the coverage summary's commit, an id "
+          "that names no commit here and has no row of the map", CHECK_FAILED,
+          "FAIL: test_every_commit_the_results_files_store_resolves (__main__.RealTree",
+          mutate=results_commit_resolves_neither_way),
+    Fault("ids-script-word-unlisted", "py-scripts", "a hex word in a script that names no commit "
+          "here, has no row of the map and is not on check_ties.py's list of words that are no "
+          "commit ids", CHECK_FAILED, "names no commit this checkout holds, and no row of "
+          f"{COMMIT_MAP}; an id there resolves", mutate=script_hex_word_unlisted),
+    Fault("ids-resolver-tree-unchecked", "py-scripts", "commit_ids.py resolves an id through its "
+          "row without asking whether the row's commit has the row's tree", CHECK_FAILED,
+          "FAIL: test_a_row_whose_tree_is_false_is_refused (__main__.Resolve"),
+    Fault("ids-resolver-store-object-accepted", "py-scripts", "commit_ids.py resolves an id with "
+          "no row that names a commit merely in the store, outside HEAD's history",
+          CHECK_FAILED, "FAIL: test_a_commit_merely_in_the_store_is_refused (__main__.Resolve"),
+    Fault("ties-commit-unresolved", "py-scripts", "check_ties.py hands git a results file's "
+          "commit as the file names it, not as the resolver resolves it", CHECK_FAILED,
+          "FAIL: test_an_earlier_id_with_its_row_is_judged_at_the_row_s_commit (__main__.Check"),
+    Fault("render-fuzz-entry-bypassed", "render-check", "render_results.py runs G-3's validator, "
+          "check_fuzz.py, directly, not through the entry that resolves the commit it hands git",
+          EXIT_RENDER_REFUSED, f"{G3_FORM} is in no commit of this checkout's full history"),
+    Fault("writeup-commit-unresolved", "writeup-check", "render_writeup.py hands git the two "
+          "commits it compares as the results files name them, not as the resolver resolves "
+          "them", CHECK_FAILED, "waiting, by kind of file: history (git) 2"),
     # The essay's render, scripts/render_writeup.py, and its step.
     Fault("writeup-typed-number-unchecked", "py-scripts", "render_writeup.py lets a number typed "
           "in the essay's template through", CHECK_FAILED,

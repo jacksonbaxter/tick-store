@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index ed9f6e6..8c943f2 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -103,7 +103,7 @@ CHECK_RESULTS = REPO_ROOT / "scripts" / "check_results.py"
+ CHECK_COMPARE = REPO_ROOT / "scripts" / "check_compare.py"
+ # G-3's validator, check_fuzz.py, as it is, through the entry that resolves each commit id it
+ # hands git by scripts/commit_ids.py first.
+-CHECK_FUZZ = REPO_ROOT / "scripts" / "check_fuzz_resolved.py"
++CHECK_FUZZ = REPO_ROOT / "scripts" / "check_fuzz.py"
+ CHECK_ROUNDTRIP = REPO_ROOT / "scripts" / "check_roundtrip.py"
+ DEFAULT_README = REPO_ROOT / "README.md"
+ DEFAULT_RESULTS_MD = REPO_ROOT / "RESULTS.md"
