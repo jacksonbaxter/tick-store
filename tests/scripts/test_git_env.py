@@ -50,6 +50,8 @@ CLEARED = frozenset((*subprocess.run(["git", "rev-parse", "--local-env-vars"], c
 # with one test of it that does.
 SCRIPT_TESTS = {
     "test_check_fuzz.py": "TieTest.test_a_file_at_unchanged_code_is_tied_and_passes",
+    "test_check_fuzz_resolved.py": "EntryTest.test_a_commit_merely_in_the_store_is_refused_"
+                                   "through_the_entry",
     "test_check_hygiene.py": "Hygiene.test_a_clean_repository_passes",
     "test_check_sh.py": "CheckScript.test_a_g3_file_with_no_history_to_tie_it_skips_and_fails_"
                         "under_no_skips",

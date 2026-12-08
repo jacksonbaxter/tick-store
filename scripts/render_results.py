@@ -67,8 +67,10 @@ words only, and a claim's words beyond those its target lists are held as writte
 
 G-3's file, results/fuzz-g3-<commit>.json, must pass check_fuzz.py first, against the fuzz
 targets fuzz/CMakeLists.txt defines: one that leaves a target out, holds a clean run under
-1,800 s, or whose commit is older than the fuzzed code, stops the render. Where git has no
-history to tell the last, check_fuzz.py says so, the render goes on, and this exits
+1,800 s, or whose commit is older than the fuzzed code, stops the render. It runs through
+scripts/check_fuzz_resolved.py, which hands git the commit of this history the file's commit
+resolves to, through scripts/commit_ids.csv for an id from before the rewrite. Where git has
+no history to tell the last, check_fuzz.py says so, the render goes on, and this exits
 EXIT_UNJUDGED once it is done, which scripts/check.sh reports as a skip. Each results/roundtrip-*.json, which G-1 and G-2 read, must pass
 check_roundtrip.py, so G-2's exit codes are the ones its runs exited with.
 
@@ -99,7 +101,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 CHECK_RESULTS = REPO_ROOT / "scripts" / "check_results.py"
 CHECK_COMPARE = REPO_ROOT / "scripts" / "check_compare.py"
-CHECK_FUZZ = REPO_ROOT / "scripts" / "check_fuzz.py"
+# G-3's validator, check_fuzz.py, as it is, through the entry that resolves each commit id it
+# hands git by scripts/commit_ids.py first.
+CHECK_FUZZ = REPO_ROOT / "scripts" / "check_fuzz_resolved.py"
 CHECK_ROUNDTRIP = REPO_ROOT / "scripts" / "check_roundtrip.py"
 DEFAULT_README = REPO_ROOT / "README.md"
 DEFAULT_RESULTS_MD = REPO_ROOT / "RESULTS.md"
