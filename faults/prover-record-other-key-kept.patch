@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 9c103c9..3658625 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -3821,7 +3821,7 @@ def load_results(key):
+     if OUTPUT.exists():
+         document = json.loads(OUTPUT.read_text())
+         if (isinstance(document, dict) and document.get("schema") == SCHEMA
+-                and document.get("content_key") == key):
++                and "content_key" in document):
+             return {entry["fault_id"]: entry for entry in document["faults"]}
+     return {}
+ 

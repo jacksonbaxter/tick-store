@@ -2978,6 +2978,27 @@ FAULTS = (
           "keeps a stored verdict, so widening it passes every stored failure unproven",
           CHECK_FAILED, "FAIL: test_an_edited_gate_on_stored_verdicts_changes_every_fingerprint "
           "(__main__.Fingerprint"),
+    # The record is kept by the content key of HEAD's tree: every keyed file's mode, blob id and
+    # path, outside NOT_CODE, and no commit's id.
+    Fault("prover-record-other-key-kept", "py-scripts", "the prover keeps a stored record whose "
+          "content key differs from HEAD's tree's, so a verdict on other code stands",
+          CHECK_FAILED, "FAIL: test_a_record_of_another_key_is_dropped (__main__.ContentKey"),
+    Fault("prover-key-paths-only", "py-scripts", "the content key hashes each keyed file's path "
+          "and mode without its blob, so a file's new content keeps the old record",
+          CHECK_FAILED, "FAIL: test_a_keyed_files_content_changes_the_key (__main__.ContentKey"),
+    Fault("prover-key-mode-left-out", "py-scripts", "the content key leaves out each keyed "
+          "file's mode, so a file made executable or not keeps the old record", CHECK_FAILED,
+          "FAIL: test_a_keyed_files_mode_changes_the_key (__main__.ContentKey"),
+    Fault("prover-key-holds-commit", "py-scripts", "the content key holds the commit's id, so a "
+          "new id for the same tree, as a history rewrite gives, orphans a finished record",
+          CHECK_FAILED, "FAIL: test_two_commits_of_one_tree_have_one_key_and_keep_one_record "
+          "(__main__.ContentKey"),
+    Fault("prover-key-exclusion-dropped", "py-scripts", "NOT_CODE drops the faults folder, so "
+          "an edited fault patch voids every stored proof", CHECK_FAILED,
+          "FAIL: test_a_change_in_each_excluded_class_leaves_the_key (__main__.ContentKey"),
+    Fault("prover-key-exclusion-added", "py-scripts", "NOT_CODE leaves out the tests too, so "
+          "a changed test keeps the old record", CHECK_FAILED,
+          "FAIL: test_a_keyed_files_content_changes_the_key (__main__.ContentKey"),
     # Every listed fault breaks what it says on the committed tree.
     Fault("prover-patch-stale", "py-scripts", "a listed patch as it was before the code it "
           "edits moved, so it no longer applies", CHECK_FAILED,
@@ -3141,6 +3162,14 @@ FAULTS = (
     Fault("ties-commit-unresolved", "py-scripts", "check_ties.py hands git a results file's "
           "commit as the file names it, not as the resolver resolves it", CHECK_FAILED,
           "FAIL: test_an_earlier_id_with_its_row_is_judged_at_the_row_s_commit (__main__.Check"),
+    # check-ties holds the proof record to the content key of HEAD's tree, not to its commit.
+    Fault("ties-proofs-kept-by-commit", "py-scripts", "check_ties.py passes a proof record of "
+          "another content key when it names the last commit that changed a keyed file",
+          CHECK_FAILED, "FAIL: test_a_record_of_another_key_differs_even_at_its_commit "
+          "(__main__.ProofsByContent"),
+    Fault("ties-proofs-old-schema-passes", "py-scripts", "check_ties.py passes a proof record "
+          "of the old schema, kept by its commit and holding no content key", CHECK_FAILED,
+          "FAIL: test_a_record_of_the_old_schema_differs (__main__.ProofsByContent"),
     Fault("render-fuzz-entry-bypassed", "render-check", "render_results.py runs G-3's validator, "
           "check_fuzz.py, directly, not through the entry that resolves the commit it hands git",
           EXIT_RENDER_REFUSED, f"{G3_FORM} is in no commit of this checkout's full history"),

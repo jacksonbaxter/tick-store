@@ -1,0 +1,14 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 9c103c9..d2ba16f 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -3624,7 +3624,8 @@ def content_key(root=None, commit="HEAD"):
+     """What a record is kept by: "sha256:" and the SHA-256, in 64 hex digits, of each keyed
+     file's mode, blob id and path, in git's order. No commit id, date or name enters it, so two
+     commits with the same tree have the same key."""
+-    digest = hashlib.sha256()
++    digest = hashlib.sha256(git_in(REPO_ROOT if root is None else root, "rev-parse", commit)
++                            .encode())
+     for mode, blob, path in keyed_files(root, commit):
+         digest.update(mode + b" " + blob + b" " + path + b"\0")
+     return f"sha256:{digest.hexdigest()}"
