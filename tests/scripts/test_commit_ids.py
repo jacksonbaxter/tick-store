@@ -493,11 +493,13 @@ class Check(FixtureTest):
                 name = f"{folder}/Linux-x-{label}.json"
                 write(self.root, f"results/{name}",
                       json.dumps({"header": {"commit": self.repo.code}}) + "\n")
-                code, out, err = self.run_check()
-                self.assertEqual(code, check_ties.EXIT_REFUSED, out)
-                self.assertIn(f"{name}: its name's {label} names no commit this checkout holds, "
-                              f"and no row", err)
-                (self.root / "results" / name).unlink()
+                try:
+                    code, out, err = self.run_check()
+                    self.assertEqual(code, check_ties.EXIT_REFUSED, out)
+                    self.assertIn(f"{name}: its name's {label} names no commit this checkout "
+                                  f"holds, and no row", err)
+                finally:
+                    (self.root / "results" / name).unlink()
 
     def test_a_shallow_clone_refuses_a_name_the_resolver_refuses(self):
         # A form of two rows is no want of history: a shallow clone refuses it as a full one does,

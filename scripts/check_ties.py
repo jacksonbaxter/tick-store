@@ -100,10 +100,11 @@ follow 0x in the tracked text files under STRICT_FOLDERS, but *.md files, the ma
 index lines. A word there that is no id is listed in NOT_IDS with its reason, and an entry no
 scanned file but this one holds is refused. An id written in digits alone, or a word in prose,
 cannot be told from a number or a word in a clone of this history, so those are held by their
-rows only. Nor does the scan hold, in those folders, an id glued to a letter or a digit before
-or after it, which is no whole hex word; an id in upper case; an id of the letters a to f
-alone; or an id in a tracked file's name, since it reads the files' text and not their names.
-Those too are held by their rows only. In a shallow clone, a row or a word whose commit the
+rows only. Nor does the scan hold, in those folders, an id glued to a letter g to z or to an
+upper-case letter before or after it, which is then no whole hex word; an id in upper case; an
+id of the letters a to f alone; a run of more than 40 hex characters; or an id in a tracked
+file's name, since it reads the files' text and not their names. Those too are held by their
+rows only. In a shallow clone, a row or a word whose commit the
 clone lacks is not judged. A checkout with no map at all, where any id is refused, says so in a
 line of its own.
 
