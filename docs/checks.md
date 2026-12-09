@@ -375,23 +375,25 @@ between, git or not, readable or not, fails. The places listed in the test by fi
 with the reason, the hygiene check's repository in `scripts/check_hygiene.py` and its test's in
 `tests/scripts/test_check_hygiene.py`, give theirs neither, and are allowed only in a file that
 names no command that starts maintenance: a word `commit`, `merge`, `fetch`, `am`, `rebase`,
-`pull`, `push`, `cherry-pick` or `revert` in any string or f-string of the file but a docstring,
-in a git call or not, fails each making listed there; and a place listed that makes none fails.
-A word `init` or `clone` written as a string literal of its own anywhere but as a word of a git
-call it reads fails, naming the place. In any other string or f-string but a docstring, each
-command, a piece of the text between line ends, `&&`, `||`, `;` and `|`, in which the word `git`
-comes before the word `init` or `clone`, in any form, is a making, whose next two commands with
-the word `git` must set the two settings; the places listed by name with the reason, the
-prover's descriptions of its faults and their expected strings, hold such text that is never run
-([R19-5, R19-6 and R19-10](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)).
-What it does not read: which repository each git call names, so a setting given to another
-repository right after the making counts; another file, so a class there that inherits from a
-listed place's class, or a function there that is handed its repository, is not read with it; a
-word, `init`, `clone` or one that starts maintenance, put together at run time, as `"in" +
-"it"`, or read from a file or from outside the text; a docstring; and copies, as a repository
-copied with its `.git` keeps its `.git/config`, so a copy of a held repository is held; the one
-copy the tests make so, in `test_check_ties.py`, is of a held repository and is held again. The
-prover's own clone gets both settings on every preparation, which a test holds
+`pull`, `push`, `cherry-pick` or `revert` in any `str` literal or f-string of the file but a
+docstring, in a git call or not, fails each making listed there; and a place listed that makes
+none fails. A word `init` or `clone` written as a string literal of its own anywhere but as a
+word of a git call it reads fails, naming the place. In any other `str` literal or f-string but
+a docstring, each command, a piece of the text between line ends, `&&`, `||`, `;` and `|`, in
+which the word `git` comes before the word `init` or `clone`, in any form, is a making, whose
+next two commands with the word `git` must set the two settings; the places listed by name with
+the reason, the prover's descriptions of its faults and their expected strings, hold such text
+that is never run ([R19-5, R19-6 and
+R19-10](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). What it does not read:
+which repository each git call names, so a setting given to another repository right after the
+making counts; another file, so a class there that inherits from a listed place's class, or a
+function there that is handed its repository, is not read with it; a word, `init`, `clone` or
+one that starts maintenance, put together at run time, as `"in" + "it"`, or read from a file or
+from outside the text; a docstring; a bytes literal, which none of this reads
+([R19-13](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)); and copies, as a
+repository copied with its `.git` keeps its `.git/config`, so a copy of a held repository is
+held; the one copy the tests make so, in `test_check_ties.py`, is of a held repository and is
+held again. The prover's own clone gets both settings on every preparation, which a test holds
 ([R19-2](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)).
 `tests/scripts/test_check_fuzz.py` makes its repository at a fixed path,
 `build/test_check_fuzz/repo`, when it is imported, as `test_check_fuzz_resolved.py` and

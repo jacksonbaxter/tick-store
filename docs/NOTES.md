@@ -9030,10 +9030,28 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   `test_check_fuzz_resolved.py`, `test_fuzz_g3.py` and `test_render_writeup.py` passed 20 runs of
   20 there, as they did unfixed, so for those the guard and the fix rest on the mechanism, not on
   a rate.
+- **The whole step, run again and again.** Each run is of the whole `py-scripts` step as CI runs
+  it, the runs at a commit one after another in one fresh clone of it. On the Mac at `79f3663`,
+  two runs passed, in 339 s and 328 s, each of 1,527 tests with 6 skipped. At `bbd4fa3`, while
+  another long job ran on the machine, the nine repo steps ran once, 8 passing and `check-ties`
+  failing on the proof record alone, with `py-scripts` passing in 319 s; then the whole step ran
+  five times in a row and passed each time, in 315, 325, 334, 335 and 342 s, each of 1,530 tests
+  with 6 skipped. On the Linux host, whose git is 2.47.3, it ran three times in a row at each of
+  `79f3663`, `d44a530` and `bbd4fa3`, and passed each time: in 390, 393 and 387 s at `79f3663`, of
+  1,527 tests; in 387, 386 and 384 s at `d44a530` and 383, 389 and 389 s at `bbd4fa3`, of 1,530
+  tests; each with 2 skipped. The three more tests are the guard's, added in `69f3244`. These runs
+  show the step passing again and again at the fixed tree on both hosts. By themselves they say
+  little of the rate, for the reason given above: by the sums above, unfixed, `ContentKey`'s test
+  fails here about once in 9,000 runs and one other about once in 260, so the unfixed step too
+  would most often give a run of passes this long. Whether the Linux host's git starts the same
+  repack task is not shown by them.
 - **Fingerprints.** `prepare_tree` is on the prover's verdict path, which each fault's fingerprint
   holds, so all 752 lines listed at `7422283` have another fingerprint at `f6c5f77`, and all 753
-  listed at `7b80242` have another again at `589ed78`, as `36d6892` changes it. Every patch under
-  `faults/` applies at each commit of this pass, and every mutation still changes the tree. No
+  listed at `7b80242` have another again at `589ed78`, as `36d6892` changes it. At `753ebc8` two
+  more have another fingerprint, `script-test-git-variables-kept` and
+  `script-test-maintenance-left-on`, whose patches edit test files it changes; the other 751 are
+  as at `d44a530`. Every patch under `faults/` applies at each commit of this pass up to `79f3663`
+  and at `bbd4fa3`, and every mutation still changes the tree at each commit up to `79f3663`. No
   patch's context holds a line this pass changed, and no mutation edits a file it changed.
 - **Pages rendered again.** The fault raises the count of listed faults README.md and
   WRITEUP.md print from 751 to 752, and the README's count of faults with no run in the record
@@ -9044,8 +9062,19 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   `f6c5f77` holds the ten places. At `b6a967d`, which lists the fault, and `c29860d`, README.md
   and WRITEUP.md still count 751, so `render-check` and `writeup-check` fail, and `py-scripts`
   with the tests that run them, until `7b80242` renders them. `36d6892` and `589ed78` pass them.
-  `check-ties` fails at each, on the proof record alone. Every patch under `faults/` applies at
-  each commit of this pass, and `check_hygiene.py` passes at each.
+  `c044f36` and `79f3663` pass them too. `check-ties` fails at each, on the proof record alone. Up
+  to `79f3663`, every patch under `faults/` applies at each commit and `check_hygiene.py` passes
+  at each. At the four commits after it I did not run that check of each commit. `69f3244` changes
+  the guard and its test file. `d44a530` changes documents only, so it holds `69f3244`'s code;
+  there `test_git_env.py` passed 20 runs of 20, the prover gave the fault PROVEN and the control
+  UNDETECTED, `check_hygiene.py` passed, and the Linux host passed the whole `py-scripts` step
+  three times; the nine repo steps and the whole step were not run there on the Mac. `753ebc8`
+  changes the guard and five test files; before it was committed, each test file it changes passed
+  once on the tree it commits, and no whole step ran at it. `bbd4fa3` changes documents only;
+  there the nine repo steps passed but `check-ties`, as above, the whole `py-scripts` step passed
+  five times on the Mac and three times on the Linux host, `test_git_env.py` passed 20 runs of 20,
+  every patch under `faults/` applies, `check_hygiene.py` passes, and the prover gave the fault
+  PROVEN and the control UNDETECTED.
 - **The outside read (R19).** An outside reader read `42b8c60` to `c29860d` and gave PASS, 18
   claims checked, 15 held, 1 did not and 2 it could not check ([R19-1 to
   R19-4](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). The guard could pass by
@@ -9112,16 +9141,29 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   made-up text at `d44a530`'s guard, 2 failures in 2 tests. I did not widen that reading; I
   removed the question it answered. A listed place is now allowed only in a file that names no
   command that starts maintenance: a word `commit`, `merge`, `fetch`, `am`, `rebase`, `pull`,
-  `push`, `cherry-pick` or `revert` in any string of the file but a docstring, in a git call or
-  not, fails each making listed there. Two places stay listed, the hygiene check's repository in
-  `scripts/check_hygiene.py` and its test's, in files that name none of those words; the nine
-  shallow clones and two `--shared` clones of five other test files now get both settings as their
-  next git calls, the only change in each of those files. What it still does not read is stated: a
-  class in another file that inherits from a listed place's class, or a function there that is
-  handed its repository, and a word put together at run time (`753ebc8`). "Wherever it can be
-  reached", said of the second version here and in R19-5, claimed more than that version read
+  `push`, `cherry-pick` or `revert` in any `str` literal of the file but a docstring, in a git
+  call or not, fails each making listed there. Two places stay listed, the hygiene check's
+  repository in `scripts/check_hygiene.py` and its test's, in files that name none of those words;
+  the nine shallow clones and two `--shared` clones of five other test files now get both settings
+  as their next git calls, the only change in each of those files. What it still does not read is
+  stated: a class in another file that inherits from a listed place's class, or a function there
+  that is handed its repository, and a word put together at run time (`753ebc8`). "Wherever it can
+  be reached", said of the second version here and in R19-5, claimed more than that version read
   (R19-11), and the open items' counts, in the next entry, left out the items that need no change
   without saying so (R19-12); both now say what is so.
+- **The outside read's final look.** The same reader read `d44a530` to `bbd4fa3` and gave PASS for
+  the whole line `42b8c60` to `bbd4fa3`: 36 claims checked, 35 held and 1 did not
+  ([R19-13](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). All eleven of its
+  earlier probes fail at `bbd4fa3`, each naming the place. It did not see the prover's verdict at
+  `bbd4fa3`, as my run there had not finished when it looked, and it did not run the prover
+  itself; my run there gave the fault "baseline True, exit 1, PROVEN", failing for the guard's
+  reason, and the control UNDETECTED. Its one finding is in words (R19-13): the guard's
+  description said "any string", and bytes literals are not searched. A git call written with
+  bytes, added to `Hygiene.test_a_clean_repository_passes`, passed the guard; no file at `bbd4fa3`
+  calls git with bytes. docs/checks.md and this entry now say that `str` literals are searched and
+  bytes literals are not. The test file's own docstring is left as it is, where "string" is
+  Python's `str`, because that file is one the proof record is keyed to and the whole-step runs
+  above were made at this tree.
 - **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
   commit, 0 no kind, 0 refused, 0 unjudged", the one that differs being
   `results/check-proofs.json`, which waits for the record to be proven at a head that holds this
