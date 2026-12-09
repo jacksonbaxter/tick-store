@@ -358,3 +358,34 @@ stands or that it runs, so a commented-out call would pass; and for `check_hygie
 the decoy is a clone of this tree and the work tree is still this one, so the two agree and the
 output is the same: only the caller that also sets `GIT_WORK_TREE` shows either reading another
 tree.
+
+The same file holds the repositories the tests and scripts make still. A `git commit`,
+`merge`, `fetch`, `am`, `rebase`, `pull`, or a push into the repository, starts git's detached
+`git maintenance run --auto`, which can still be writing under `.git` when a test removes or
+copies the repository ([R18-1](REVIEW.md#a-test-that-failed-by-chance-at-42b8c60-r18), FL-1).
+Its `HeldStill` reads every script test, comparison test and script under `scripts/`, and
+fails, naming the file, the function, the setting and the line, where a repository a `git init`
+or `git clone` makes lacks `git config gc.auto 0` or `git config maintenance.auto false` in its
+own function before any other git command there, whatever is done to it later; a function of
+the file that sets both and nothing else counts as setting them, and one that runs other git
+counts as another command. A shell script in a string that makes a repository must set both as
+its next two git commands. The places that make a repository and never commit, fetch, merge,
+rebase or push into it, a shallow or `--shared` clone that is only read and the hygiene
+check's repositories, are listed in the test by file and function with the reason; one must
+start no maintenance after its making, and a listed place that makes none fails. A word
+`init` or `clone` written anywhere but as a word of a git call it reads, a list or tuple that
+starts with `"git"` or a helper with "git" in its name, fails too, so a form it cannot read is
+named, not skipped; and it requires more than 20 calls of `git init` or `git clone` across the
+files ([R19-1](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). Its limits:
+it reads the literal words of git calls, not which repository each names, so a setting given
+to another repository right after the making counts; a call that builds its command at run
+time from no literal `init` or `clone` is not seen; and copies are not read, as a repository
+copied with its `.git` keeps its `.git/config`; the one copy the tests make so, in
+`test_check_ties.py`, is of a held repository and is held again. The prover's own clone gets
+both settings on every preparation, which a test holds
+([R19-2](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)).
+`tests/scripts/test_check_fuzz.py` makes its repository at a fixed path,
+`build/test_check_fuzz/repo`, when it is imported, as `test_check_fuzz_resolved.py` and
+`test_git_env.py`'s runs of one of its tests import it, so two runs of the script tests in one
+tree at the same time can collide there; `check.sh` runs the files one after another
+([R19-4](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)).

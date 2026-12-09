@@ -8933,6 +8933,146 @@ the second run had ended.
   characters "and two short ones after a reflow"; those two were of 74 and 90 characters. A
   message already made is not reworded.
 
+### A test that failed by chance at `42b8c60`: a scratch repository's maintenance (R18)
+
+2026-12-08. At 22:02Z, the nine repo steps in a fresh clone at `42b8c60`, which changes
+`docs/NOTES.md` only, failed `py-scripts` on one error of its 1,514 tests, 6 skipped:
+`ContentKey.test_a_keyed_files_content_changes_the_key` in `tests/scripts/test_prove_checks.py`,
+raised by the test's own cleanup, `shutil.rmtree`, `OSError: [Errno 66] Directory not empty` on
+its scratch repository's `.git`. Every other test passed. No reviewer found this one
+([R18-1](REVIEW.md#a-test-that-failed-by-chance-at-42b8c60-r18)).
+
+- **What runs behind a commit.** Each `git commit`, `merge`, `fetch` and `am` starts
+  `git maintenance run --auto --quiet --detach`, which goes on after the command returns.
+  `gc.auto` 0 turns off its gc task only. Under this host's git, 2.54.0 (Apple Git-157), and its
+  config, which sets no maintenance task, the run takes git's default strategy for `--auto`, whose
+  `geometric-repack` task runs when `.git/objects/17` holds two loose objects or more: in a
+  scratch repository, `git maintenance is-needed --auto` gives exit 1 with none or one there and
+  exit 0 with two. That task runs `git repack -d -l --cruft --cruft-expiration=2.weeks.ago
+  --quiet --write-midx`, which packs the loose objects, deletes them and writes
+  `.git/info/refs` and `.git/objects/info/packs` last. Traced with `GIT_TRACE2` on one commit in
+  a repository with two loose objects in `objects/17`: with `gc.auto` 0 alone the commit started
+  five processes, the detached maintenance, the repack, its two `pack-objects` and a
+  `multi-pack-index write`, and 3 s later `info/refs` and `objects/info/packs` stood and no
+  object was loose; with `maintenance.auto` false as well it started none, and nothing moved.
+- **What the failed run left.** The scratch folder holds, under `.git`, only `info/refs` and
+  `objects/info/packs`, both written at 22:02:49Z: the two files the repack writes last, with
+  everything else under `.git` gone. `info/refs` names the branch at `17abff5`, the test's last
+  commit, whose object was in `objects/17`. So a repack ran in that repository and was
+  writing while the test removed it. That is the cause shown. `ContentKey.setUp` gave its
+  repository `gc.auto` 0 but not `maintenance.auto` false, and so did `ReadOnlyOptions.setUp`.
+  The outside reader of this fix measured it across the whole step: tracing each git process of
+  `py-scripts`, it counted 173 maintenance starts in these test files at `42b8c60`, all in the
+  places below, and none at `c29860d`, in 487 commits and 3 fetches (R19).
+- **How often.** Only the commits' own objects differ from run to run; I listed every loose
+  object of each `ContentKey` test's repository in two runs. That test makes 8 commits and has no
+  fixed object in `objects/17`, so its last commit starts the repack with a chance of about
+  (1/256)(1 − (255/256)^7), 1 in 9,000 runs; one other, whose fixed tree lies in `objects/17`,
+  about 1 in 260. Measured on the unfixed tree, each run through the heavy-job wrapper: the class
+  `ContentKey` passed 200 runs of 200 under this host's own config. Under a global config that
+  turns on the loose-objects task at one loose object, so that every commit packs, it failed 136
+  runs of 200, each on `rmtree` with Errno 66, all in
+  `test_a_change_in_each_excluded_class_leaves_the_key`. Under this host's config, with a commit
+  of two new blobs in `objects/17` added at the end of each test, so that it starts the repack:
+  removed at once after that commit, the class failed 3 runs of 200; with the test's own read of
+  the key after that commit, as the tests do before they end, it failed 200 runs of 200, 2,214
+  of its 3,000 tests erring in `rmtree` with Errno 66; and with `maintenance.auto` false added,
+  each passed 200 runs of 200. So the chance of the repack decides how often it fails, and the
+  timing of the removal how often a repack that runs makes it fail.
+- **The same mechanism in FL-1.** "A test that failed by chance: the copied repository
+  repacked" (17 November) could not show what packed the object in that baseline, as the copy
+  held none in `objects/17`. That count differs from run to run. Run three times at the tree
+  before that fix, under this host's git and config, the copy held 130 loose objects at its last
+  commit, none in `objects/17`, and 78 of them differ between runs; two or more of those 78 fall
+  in `objects/17` with a chance of about 1 in 27, and then that commit starts the repack that
+  deletes the loose object the test unlinks. Its repositories had neither setting then. So the
+  mechanism can account for that failure, one baseline of four; that it did is not shown, as
+  that run's repository is gone.
+- **Half of FL-1's rule.** On 17 November FL-1 needed both `gc.auto` 0 and
+  `maintenance.auto` false, and gave both to `test_check_ties.py`'s repositories;
+  `test_commit_ids.py`, written on 7 December, has both. The classes `ContentKey` and
+  `ReadOnlyOptions`, written on 8 December, got only the first, and no test held the rule until
+  the guard below.
+- **Every place that makes a repository.** By search of `tests/scripts/`, `tests/compare/` and
+  `scripts/`, and of what `scripts/check.sh` runs: ten places make a repository and then commit,
+  merge, fetch or apply with `git am` without both settings. `test_prove_checks.py`'s
+  `ContentKey.setUp` and `ReadOnlyOptions.setUp` (`gc.auto` 0 alone) and
+  `test_each_entry_s_end_keeps_two_trees_apart` (neither); `test_check_fuzz.py`'s `make_repo`,
+  `test_check_fuzz_resolved.py`'s `EntryTest.setUp`, `test_fuzz_g3.py`'s `LauncherTest.setUp`,
+  `test_render_writeup.py`'s `Commits.history`, `test_git_env.py`'s `make_repo` and the
+  stand-in script its hygiene test runs (neither); and `scripts/prove_checks.py`'s
+  `prepare_tree`, whose clone a test removes after the prover fetches into it (neither).
+  `test_check_ties.py` and `test_commit_ids.py` have both. `test_check_hygiene.py` makes a
+  repository it never commits to, and the shallow and shared clones the tests make are never
+  committed or fetched into. No script under `scripts/` makes and removes a repository it commits
+  to: `check_hygiene.py` makes one with no commit, and `prove_checks.py` keeps its clone. No
+  comparison test makes a repository.
+- **Fix, guard and fault.** Each of the ten places now sets both before its first such command
+  (`f6c5f77`); the removals are as they were, with no retry and no ignored error. The guard,
+  `HeldStill` in `tests/scripts/test_git_env.py`, reads every script test, comparison test and
+  script under `scripts/` and, as first written, failed naming the file, the function, the
+  setting and the line where a repository a `git init` or `git clone` makes was committed to,
+  merged into, fetched into or applied to before both settings. Written first (`7422283`), it
+  failed on exactly the ten places of the search, in seven files. Its rule is wider now (R19,
+  below). Fault `script-test-maintenance-left-on` takes `maintenance.auto` false out of
+  `ContentKey.setUp` (`b6a967d`). Through `prove_checks.py --only`, in clones under `build/`,
+  it gave "baseline True, exit 1, PROVEN", and `control-comment-only` UNDETECTED, at `7b80242`
+  and again at `589ed78`, after the guard's change.
+- **The fixed tree.** At `589ed78`, each loop through the heavy-job wrapper: under this host's
+  config the class `ContentKey` passed 200 runs of 200, which says nothing of the fix by itself,
+  as the unfixed class never failed there; the forced runs above do. Under the eager config the
+  class passed 30 runs of 30, where it had failed 136 of 200 unfixed: were the rate unchanged, 30
+  passes in a row would come about once in 10^15 tries. There, `test_prove_checks.py` passed 30
+  runs of 30, against 14 failures in 20 unfixed, and `test_git_env.py` 20 of 20, against 20
+  failures in 20 unfixed, each naming new `objects/pack/loose-*` files in the decoy that
+  `make_repo` commits to, packed there by its own maintenance. `test_check_fuzz.py`,
+  `test_check_fuzz_resolved.py`, `test_fuzz_g3.py` and `test_render_writeup.py` passed 20 runs of
+  20 there, as they did unfixed, so for those the guard and the fix rest on the mechanism, not on
+  a rate.
+- **Fingerprints.** `prepare_tree` is on the prover's verdict path, which each fault's fingerprint
+  holds, so all 752 lines listed at `7422283` have another fingerprint at `f6c5f77`, and all 753
+  listed at `7b80242` have another again at `589ed78`, as `36d6892` changes it. Every patch under
+  `faults/` applies at each commit of this pass, and every mutation still changes the tree. No
+  patch's context holds a line this pass changed, and no mutation edits a file it changed.
+- **Pages rendered again.** The fault raises the count of listed faults README.md and
+  WRITEUP.md print from 751 to 752, and the README's count of faults with no run in the record
+  from 652 to 653. `render_results.py` and `render_writeup.py` wrote both pages, and nothing
+  else on them moved; the essay keeps 4,060 words (`7b80242`).
+- **Commits that fail a check, this pass.** `42b8c60` fails `py-scripts` by chance, on the error
+  above. At `7422283`, which adds the guard, `py-scripts` fails it, as it was written to, until
+  `f6c5f77` holds the ten places. At `b6a967d`, which lists the fault, and `c29860d`, README.md
+  and WRITEUP.md still count 751, so `render-check` and `writeup-check` fail, and `py-scripts`
+  with the tests that run them, until `7b80242` renders them. `36d6892` and `589ed78` pass them.
+  `check-ties` fails at each, on the proof record alone. Every patch under `faults/` applies at
+  each commit of this pass, and `check_hygiene.py` passes at each.
+- **The outside read (R19).** An outside reader read `42b8c60` to `c29860d` and gave PASS, 18
+  claims checked, 15 held, 1 did not and 2 it could not check
+  ([R19-1 to R19-4](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). The
+  guard could pass by not looking (R19-1): it read git calls written as lists only, a script's
+  `git init` only where the two words stood together, and a clone only where its own function
+  then fetched; it knew neither rebase, pull nor a push into a local repository; and it did not
+  model copies. None of those forms was used, and the reader's four probes of its reading, kept
+  as tests on made-up text, failed at `7b80242`. Its rule is now that every repository a
+  `git init` or `git clone` makes gets both settings before any other git command in its own
+  function, whatever is done to it later. The places that are never committed to, the shallow
+  and `--shared` clones that are only read and the hygiene check's two repositories, are listed
+  in the test by file and function with the reason, must start no maintenance there, and fail
+  the test if they make none. A word `init` or `clone` it cannot read as a word of a git call is
+  named, not skipped (`589ed78`). Copies are not read: the one copy the tests make with its
+  `.git`, in `test_check_ties.py`, keeps the settings of the repository it copies, which a test
+  shows, and sets them again. `prepare_tree` gave the settings only to a fresh clone, so a tree
+  made before them kept maintenance on (R19-2); it now sets them on every preparation, which a
+  test holds, failing before the change (`36d6892`). The prover could not show the new fault
+  until the pages were rendered (R19-3), and showed it after. `test_check_fuzz.py` makes its
+  repository at a fixed path when imported, so two runs of the script tests in one tree at once
+  collide there (R19-4); `check.sh` runs the files one after another, and I left it, stated in
+  docs/checks.md.
+- **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
+  commit, 0 no kind, 0 refused, 0 unjudged", the one that differs being
+  `results/check-proofs.json`, which waits for the record to be proven at a head that holds this
+  fix. `writeup-check` gives "WRITEUP.md is current: 365 tokens, 4,060 words". No results file or
+  measured source changed.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
