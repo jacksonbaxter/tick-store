@@ -9082,10 +9082,11 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   between the making and the settings, and, in a shell string, `git -c init.defaultBranch=main
   init` and `env X=1 git init`. None of them is used. Each of the four failed first as a test on
   made-up text at `589ed78`'s guard, 4 failures in 4 tests, and the first also on the real file
-  with that commit added. Now a listed place's repository may have no command that starts
-  maintenance wherever it can be reached: after its making in its function where it is made in a
-  local name, in its whole class where it is made in an attribute of `self` or `cls`, and in its
-  whole file otherwise. After a making, the next two calls in its function must set the two
+  with that commit added. Then a listed place's repository was held, for a git call's word or a
+  direct call of a function of the file that runs one, after its making in its function where it
+  is made in a local name, in its whole class where it is made in an attribute of `self` or `cls`,
+  and in its whole file otherwise, which still held it less widely than the first version (the
+  third look, below). After a making, the next two calls in its function must set the two
   settings, so any other call between, git or not, readable or not, fails. In a string, a command
   in which `git` comes before `init` or `clone`, in any form, is a making, and the prover's
   descriptions of its faults, text that is never run, are listed by name with the reason. The
@@ -9100,6 +9101,27 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   the commit the map gives for it, beside the id the results files carry. The hand-made store
   file's line in docs/TASKS.md had an undated reason (R19-9), now dated. Each is corrected in
   place, here, in docs/checks.md, docs/REVIEW.md and docs/TASKS.md.
+- **The outside read's third look.** The same reader read `79f3663` to `d44a530` and gave PASS for
+  the line `42b8c60` to `d44a530`: 26 claims checked, 24 held and 2 did not ([R19-10 to
+  R19-12](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). It did not run the
+  prover; with the fault's patch applied by hand, the guard failed with the fault's expected
+  string. A listed place was still held less widely than the first version held it (R19-10): read
+  only in its own class and for direct calls, so a subclass that commits to `self.root` and a
+  commit through a second helper of the file both passed, where the first version named
+  `Hygiene.setUp` for both. Nothing at `d44a530` does either. Both failed first as tests on
+  made-up text at `d44a530`'s guard, 2 failures in 2 tests. I did not widen that reading; I
+  removed the question it answered. A listed place is now allowed only in a file that names no
+  command that starts maintenance: a word `commit`, `merge`, `fetch`, `am`, `rebase`, `pull`,
+  `push`, `cherry-pick` or `revert` in any string of the file but a docstring, in a git call or
+  not, fails each making listed there. Two places stay listed, the hygiene check's repository in
+  `scripts/check_hygiene.py` and its test's, in files that name none of those words; the nine
+  shallow clones and two `--shared` clones of five other test files now get both settings as their
+  next git calls, the only change in each of those files. What it still does not read is stated: a
+  class in another file that inherits from a listed place's class, or a function there that is
+  handed its repository, and a word put together at run time (`753ebc8`). "Wherever it can be
+  reached", said of the second version here and in R19-5, claimed more than that version read
+  (R19-11), and the open items' counts, in the next entry, left out the items that need no change
+  without saying so (R19-12); both now say what is so.
 - **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
   commit, 0 no kind, 0 refused, 0 unjudged", the one that differs being
   `results/check-proofs.json`, which waits for the record to be proven at a head that holds this
@@ -9114,14 +9136,15 @@ reports for every open item whose remedy would change a file the record is keyed
 R9-4, the comment that now says it is macOS's `wc` that counts one word under `LC_ALL=C`
 (`c29860d`). None of the others is made before `main`. Of those, 21 would untie a results file
 from the code it measured, 16 need a new measurement, and one waits on a decision not yet made:
-which of the two parsers of `fuzz/launch.txt` wins, RG-12's other point, carried in docs/TASKS.md.
-The count, item by item with the record each points to, is kept with the project's raw logs
-outside the repository. I opened the record each of these points to at this head, and each says
-the item is not made or is a step not taken, but two: the hand-made store file's line in
-docs/TASKS.md gave no reason, and the timings of the grid and the named seeds under the sanitizers
-had no record; both are below. Each kind is recorded where it was: an item not made with its
-reason in the "Carried" lines of docs/TASKS.md, a review finding in its row of docs/REVIEW.md
-closed with its reason, and a check's limit in docs/checks.md.
+which of the two parsers of `fuzz/launch.txt` wins, RG-12's other point, carried in docs/TASKS.md;
+these counts leave out the 21 items that need no change to a keyed file, limits a check states,
+decisions recorded and notes. The count, item by item with the record each points to, is kept with
+the project's raw logs outside the repository. I opened the record each of these points to at this
+head, and each says the item is not made or is a step not taken, but two: the hand-made store
+file's line in docs/TASKS.md gave no reason, and the timings of the grid and the named seeds under
+the sanitizers had no record; both are below. Each kind is recorded where it was: an item not made
+with its reason in the "Carried" lines of docs/TASKS.md, a review finding in its row of
+docs/REVIEW.md closed with its reason, and a check's limit in docs/checks.md.
 
 - **Records that said less.** The hand-made store file of docs/TASKS.md now has its reason: a
   `tests/unit` fixture is a measured path of `results/coverage.json`. RG-12's other points and
