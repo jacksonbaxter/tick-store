@@ -8929,6 +8929,19 @@ the second run had ended.
   read its first verdicts: a run of five days started unseen is worse than one whose first
   verdicts are read as it begins. Its result is not in this entry; it comes with the record's
   commit.
+- **The re-proof stopped, 9 December.** I stopped this re-proof on 2026-12-09, with 42 verdicts
+  made, all 42 PROVEN. The fix recorded in the R18 entry below changes script-test files, which
+  the proof record is keyed to, so no record made at `30007d8` can stand for this tree. I placed
+  its stop file at 01:55:09Z, which would have ended the run after the call then running. That
+  call, for the fault `unit-field-swap`, a whole `dev-test` call begun at 00:52:25Z and about
+  three hours long, would have given a verdict that is not used, so instead I stopped the runner
+  by TERM at 01:58:32Z, the way the runner's own description gives for a stop at once. The runner
+  stopped its call's process group and released its locks; I checked after the stop that no
+  process of the runner or of its call was left, by process id and by process group, and that its
+  three locks were gone. None of the 42 verdicts is used. The run's raw folder is kept as it
+  stopped, outside the repository. `results/check-proofs.json` is still the earlier record, which
+  is why `check-ties` still reports one file that differs; the record is to be proven again from
+  the start, in one run, at the commit that holds this line's head.
 - **A commit message.** `0537a02`'s message says the fingerprint docstring had one line of 135
   characters "and two short ones after a reflow"; those two were of 74 and 90 characters. A
   message already made is not reworded.
