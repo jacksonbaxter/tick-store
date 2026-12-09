@@ -8957,13 +8957,14 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   object was loose; with `maintenance.auto` false as well it started none, and nothing moved.
 - **What the failed run left.** The scratch folder holds, under `.git`, only `info/refs` and
   `objects/info/packs`, both written at 22:02:49Z: the two files the repack writes last, with
-  everything else under `.git` gone. `info/refs` names the branch at `17abff5`, the test's last
-  commit, whose object was in `objects/17`. So a repack ran in that repository and was
-  writing while the test removed it. That is the cause shown. `ContentKey.setUp` gave its
-  repository `gc.auto` 0 but not `maintenance.auto` false, and so did `ReadOnlyOptions.setUp`.
-  The outside reader of this fix measured it across the whole step: tracing each git process of
-  `py-scripts`, it counted 173 maintenance starts in these test files at `42b8c60`, all in the
-  places below, and none at `c29860d`, in 487 commits and 3 fetches (R19).
+  everything else under `.git` gone. `info/refs` names the branch at a commit whose id begins with
+  `17`, the test's last commit, whose object was in `objects/17`. So a repack ran in that
+  repository and was writing while the test removed it. That is the cause shown.
+  `ContentKey.setUp` gave its repository `gc.auto` 0 but not `maintenance.auto` false, and so did
+  `ReadOnlyOptions.setUp`. The outside reader of this fix measured it across the whole step:
+  tracing each git process of `py-scripts`, it counted 173 maintenance starts in these test files
+  at `42b8c60`, all in the places below, and none at `c29860d`, in 487 commits and 3 fetches
+  (R19).
 - **How often.** Only the commits' own objects differ from run to run; I listed every loose
   object of each `ContentKey` test's repository in two runs. That test makes 8 commits and has no
   fixed object in `objects/17`, so its last commit starts the repack with a chance of about
@@ -9046,27 +9047,59 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   `check-ties` fails at each, on the proof record alone. Every patch under `faults/` applies at
   each commit of this pass, and `check_hygiene.py` passes at each.
 - **The outside read (R19).** An outside reader read `42b8c60` to `c29860d` and gave PASS, 18
-  claims checked, 15 held, 1 did not and 2 it could not check
-  ([R19-1 to R19-4](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). The
-  guard could pass by not looking (R19-1): it read git calls written as lists only, a script's
-  `git init` only where the two words stood together, and a clone only where its own function
-  then fetched; it knew neither rebase, pull nor a push into a local repository; and it did not
-  model copies. None of those forms was used, and the reader's four probes of its reading, kept
-  as tests on made-up text, failed at `7b80242`. Its rule is now that every repository a
-  `git init` or `git clone` makes gets both settings before any other git command in its own
-  function, whatever is done to it later. The places that are never committed to, the shallow
-  and `--shared` clones that are only read and the hygiene check's two repositories, are listed
-  in the test by file and function with the reason, must start no maintenance there, and fail
-  the test if they make none. A word `init` or `clone` it cannot read as a word of a git call is
-  named, not skipped (`589ed78`). Copies are not read: the one copy the tests make with its
-  `.git`, in `test_check_ties.py`, keeps the settings of the repository it copies, which a test
-  shows, and sets them again. `prepare_tree` gave the settings only to a fresh clone, so a tree
-  made before them kept maintenance on (R19-2); it now sets them on every preparation, which a
-  test holds, failing before the change (`36d6892`). The prover could not show the new fault
-  until the pages were rendered (R19-3), and showed it after. `test_check_fuzz.py` makes its
-  repository at a fixed path when imported, so two runs of the script tests in one tree at once
-  collide there (R19-4); `check.sh` runs the files one after another, and I left it, stated in
-  docs/checks.md.
+  claims checked, 15 held, 1 did not and 2 it could not check ([R19-1 to
+  R19-4](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). The guard could pass by
+  not looking (R19-1): it read git calls written as lists only, a script's `git init` only where
+  the two words stood together, and a clone only where its own function then fetched; it knew
+  neither rebase, pull nor a push into a local repository; and it did not model copies. None of
+  those forms was used. The reader gave two probes, an init written as a tuple and the stand-in
+  script written `git -C "<dir>" init`, each with both settings removed, and the other points in
+  prose; from them I wrote four tests of the guard's reading on made-up text, which failed at
+  `7b80242`. Its rule became that every repository a `git init` or `git clone` makes gets both
+  settings before any other git command in its own function, whatever is done to it later. The
+  places that are never committed to, the shallow and `--shared` clones that are only read and the
+  hygiene check's two repositories, were listed in the test by file and function with the reason,
+  held to start no maintenance later in that function, and failed the test if they made none; and
+  a word `init` or `clone` written as a string of its own outside a git call it read failed
+  (`589ed78`). Copies are not read: the one copy the tests make with its `.git`, in
+  `test_check_ties.py`, keeps the settings of the repository it copies, which a test shows, and
+  sets them again. `prepare_tree` gave the settings only to a fresh clone, so a tree made before
+  them kept maintenance on (R19-2); it now sets them on every preparation, which a test holds,
+  failing before the change (`36d6892`). The prover could not show the new fault until the pages
+  were rendered (R19-3), and showed it after. `test_check_fuzz.py` makes its repository at a fixed
+  path when imported, so two runs of the script tests in one tree at once collide there (R19-4);
+  `check.sh` runs the files one after another, and I left it, stated in docs/checks.md.
+- **The outside read's second pass.** The same reader read `42b8c60` to `79f3663` and gave PASS
+  for the whole line: 24 claims checked, 19 held and 5 did not ([R19-5 to
+  R19-9](REVIEW.md#the-outside-read-of-the-scratch-repositories-fix-r19)). Its own prover run at
+  `79f3663` gave "baseline True, exit 1, PROVEN" for the fault, failing for the guard's reason,
+  and UNDETECTED for the control, and its nine repo steps in a fresh clone passed 8, with
+  `check-ties` failing on its expected line. For a listed place the guard was weaker than its
+  first version (R19-5): it looked for a command that starts maintenance only later in the same
+  function, so a commit added to `Hygiene.test_a_clean_repository_passes`, into the repository
+  `Hygiene.setUp` makes, passed, where the first version named `Hygiene.setUp`. Three forms passed
+  with both settings removed (R19-6): a `git commit` through a command list kept in a variable,
+  between the making and the settings, and, in a shell string, `git -c init.defaultBranch=main
+  init` and `env X=1 git init`. None of them is used. Each of the four failed first as a test on
+  made-up text at `589ed78`'s guard, 4 failures in 4 tests, and the first also on the real file
+  with that commit added. Now a listed place's repository may have no command that starts
+  maintenance wherever it can be reached: after its making in its function where it is made in a
+  local name, in its whole class where it is made in an attribute of `self` or `cls`, and in its
+  whole file otherwise. After a making, the next two calls in its function must set the two
+  settings, so any other call between, git or not, readable or not, fails. In a string, a command
+  in which `git` comes before `init` or `clone`, in any form, is a making, and the prover's
+  descriptions of its faults, text that is never run, are listed by name with the reason. The
+  test's docstring and docs/checks.md say in the same words what it reads and what it does not:
+  which repository each call names, a making whose words are put together at run time or read from
+  a file, a docstring, and copies (`69f3244`). The fault still applies and the guard names it for
+  its reason. Three sentences claimed more than was shown (R19-7): that a word the guard cannot
+  read is named, not skipped, which the two shell forms contradicted; that a listed place must
+  start no maintenance after its making, which the first finding contradicted; and the reader's
+  "four probes", where it gave two. Two ids were not of this history (R19-8): the scratch
+  repository's last commit, and `ede0176` in a box of docs/TASKS.md, which now cites `179197e`,
+  the commit the map gives for it, beside the id the results files carry. The hand-made store
+  file's line in docs/TASKS.md had an undated reason (R19-9), now dated. Each is corrected in
+  place, here, in docs/checks.md, docs/REVIEW.md and docs/TASKS.md.
 - **After.** At this head, `check-ties` gives "32 files: 30 same, 1 pinned, 1 differs, 0 no
   commit, 0 no kind, 0 refused, 0 unjudged", the one that differs being
   `results/check-proofs.json`, which waits for the record to be proven at a head that holds this
@@ -9076,17 +9109,19 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
 ### Open items that would change a keyed file
 
 2026-12-08. Before the proof record is proven at a head that holds this fix, I went through
-docs/TASKS.md, docs/REVIEW.md, docs/NOTES.md, docs/checks.md, the README and the outside
-readers' reports for every open item whose remedy would change a file the record is keyed to.
-One is made: R9-4, the comment that now says it is macOS's `wc` that counts one word under
-`LC_ALL=C` (`c29860d`). None of the others is made before `main`. Of those, 21 would untie a
-results file from the code it measured, 16 need a new measurement, and one is a design kept by
-choice. I opened the record each of these points to at this head, and each says the item is
-not made or is a step not taken, but two: the hand-made store file's line in docs/TASKS.md gave
-no reason, and the timings of the grid and the named seeds under the sanitizers had no record;
-both are below. Each kind is recorded where it was: an item not made with its reason in the
-"Carried" lines of docs/TASKS.md, a review finding in its row of docs/REVIEW.md closed with its
-reason, and a check's limit in docs/checks.md.
+docs/TASKS.md, docs/REVIEW.md, docs/NOTES.md, docs/checks.md, the README and the outside readers'
+reports for every open item whose remedy would change a file the record is keyed to. One is made:
+R9-4, the comment that now says it is macOS's `wc` that counts one word under `LC_ALL=C`
+(`c29860d`). None of the others is made before `main`. Of those, 21 would untie a results file
+from the code it measured, 16 need a new measurement, and one waits on a decision not yet made:
+which of the two parsers of `fuzz/launch.txt` wins, RG-12's other point, carried in docs/TASKS.md.
+The count, item by item with the record each points to, is kept with the project's raw logs
+outside the repository. I opened the record each of these points to at this head, and each says
+the item is not made or is a step not taken, but two: the hand-made store file's line in
+docs/TASKS.md gave no reason, and the timings of the grid and the named seeds under the sanitizers
+had no record; both are below. Each kind is recorded where it was: an item not made with its
+reason in the "Carried" lines of docs/TASKS.md, a review finding in its row of docs/REVIEW.md
+closed with its reason, and a check's limit in docs/checks.md.
 
 - **Records that said less.** The hand-made store file of docs/TASKS.md now has its reason: a
   `tests/unit` fixture is a measured path of `results/coverage.json`. RG-12's other points and
