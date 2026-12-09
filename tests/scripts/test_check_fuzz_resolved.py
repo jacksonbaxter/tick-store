@@ -146,6 +146,8 @@ class EntryTest(unittest.TestCase):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         done = self.run_with(ENTRY, EARLIER, shallow)
         self.assertEqual(done.returncode, check_fuzz.EXIT_UNJUDGED, done.stdout + done.stderr)
         self.assertIn(f"could not judge whether the fuzzed code changed after {EARLIER[:12]}: "
@@ -205,6 +207,8 @@ class EntryTest(unittest.TestCase):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         head = git(shallow, "rev-parse", "HEAD")
         (shallow / commit_ids.MAP).write_text(
             f"{commit_ids.HEADER}\n{EARLIER},{head},{self.tree}\n", encoding="utf-8")

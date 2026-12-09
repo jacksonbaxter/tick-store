@@ -884,6 +884,8 @@ class MissingCommit(TieTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", REPO.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         result = run_check(shallow)
         self.assertEqual(result.code, check_ties.EXIT_UNJUDGED, result.out + result.err)
         self.assertIn(f"not judged: {CODE[:12]} is not in this checkout's history, as in a "
@@ -895,6 +897,8 @@ class MissingCommit(TieTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", REPO.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         head = git(shallow, "rev-parse", "HEAD")
         name, document = results_of(CODE)["capacity"]
         document["systems"]["questdb"]["commit"] = head
@@ -926,6 +930,8 @@ class MissingCommit(TieTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", REPO.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         write_json(shallow, "results/census-10302019.json", {"day": "10302019"})
         result = run_check(shallow)
         self.assertEqual(result.code, check_ties.EXIT_REFUSED, result.out)

@@ -517,6 +517,8 @@ class TieTest(Checking):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", REPO.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         result = self.run_check(valid_document(), repo=shallow)
         self.assertEqual(result.returncode, check_fuzz.EXIT_UNJUDGED, result.stdout)
         self.assertIn(f"{COMMIT[:12]} is not in this checkout's history", result.stderr)

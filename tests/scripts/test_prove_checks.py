@@ -230,6 +230,8 @@ class EveryFaultApplies(unittest.TestCase):
         cls.tree = cls.root / "tree"
         subprocess.run(["git", "clone", "--quiet", "--shared", str(REPO_ROOT), str(cls.tree)],
                        check=True)
+        scratch_git(cls.tree, "config", "gc.auto", "0")
+        scratch_git(cls.tree, "config", "maintenance.auto", "false")
 
     @classmethod
     def tearDownClass(cls):
@@ -477,6 +479,8 @@ class ContentKeyOfTheRealTree(unittest.TestCase):
         tree = root / "tree"
         subprocess.run(["git", "clone", "--quiet", "--shared", str(REPO_ROOT), str(tree)],
                        check=True)
+        scratch_git(tree, "config", "gc.auto", "0")
+        scratch_git(tree, "config", "maintenance.auto", "false")
         listed = subprocess.run(["git", "-C", str(tree), "ls-files", "-z", "--", ".",
                                  *EXCLUDED], capture_output=True, check=True).stdout
         paths = [path for _, _, path in prove.keyed_files(tree)]

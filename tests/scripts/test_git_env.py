@@ -93,36 +93,12 @@ MAKES = tuple("init clone".split())
 # The files read: what check.sh runs as script and comparison tests, and the scripts they run.
 HELD_FILES = ("tests/scripts/test_*.py", "tests/compare/test_*.py", "scripts/*.py")
 # The places that make a repository and give it neither setting, by file and function, with why:
-# none of them is ever committed, merged, fetched or pushed into, or rebased.
+# each is in a file that names no command that starts maintenance anywhere.
 LEFT_UNHELD = {
     ("scripts/check_hygiene.py", "exported_files"):
         "an empty repository, only listed against, never committed to",
     ("tests/scripts/test_check_hygiene.py", "Hygiene.setUp"):
         "the checked repository: the tests add and list files, never commit",
-    ("tests/scripts/test_prove_checks.py", "EveryFaultApplies.setUpClass"):
-        "a --shared clone that patches and mutations are applied to and read, never committed",
-    ("tests/scripts/test_prove_checks.py", "ContentKeyOfTheRealTree.test_the_keyed_paths_are_"
-                                           "those_git_lists_outside_the_five_classes"):
-        "a --shared clone that is only listed and keyed",
-    **{(f"tests/scripts/{file}", where): "a shallow clone that is only read"
-       for file, where in (
-           ("test_check_fuzz.py", "TieTest.test_a_clone_too_shallow_to_hold_the_commit_is_not_"
-                                  "judged"),
-           ("test_check_fuzz_resolved.py", "EntryTest.test_a_shallow_clone_lacking_the_row_s_"
-                                           "commit_is_not_judged"),
-           ("test_check_fuzz_resolved.py", "EntryTest.test_a_shallow_clone_names_the_reason_of_"
-                                           "a_refusal"),
-           ("test_check_ties.py", "MissingCommit.test_a_commit_a_shallow_clone_lacks_is_not_"
-                                  "judged"),
-           ("test_check_ties.py", "MissingCommit.test_a_difference_beside_a_commit_a_shallow_"
-                                  "clone_lacks_fails"),
-           ("test_check_ties.py", "MissingCommit.test_a_refusal_beside_a_shallow_clone_still_"
-                                  "fails"),
-           ("test_commit_ids.py", "Resolve.test_a_shallow_clone_lacks_a_row_s_commit_and_says_"
-                                  "so"),
-           ("test_commit_ids.py", "Check.test_a_shallow_clone_refuses_a_name_the_resolver_"
-                                  "refuses"),
-           ("test_commit_ids.py", "Check.test_a_shallow_clone_does_not_judge_what_it_lacks"))},
 }
 # Text that names git and then init or clone on one line and is never run as a script, by file
 # and function, with why.
@@ -167,33 +143,6 @@ def call_name(call):
     return getattr(call.func, "id", None) or getattr(call.func, "attr", None)
 
 
-def made_in(call):
-    """The expression naming the repository a making call makes: in a command list the folder
-    after -C, else its last element; in a helper's arguments the last for a clone and the first
-    for an init; with str(), / and .as_posix() taken off, down to a name or an attribute."""
-    node = None
-    for argument in call.args:
-        if isinstance(argument, (ast.List, ast.Tuple)):
-            elts = argument.elts
-            words = [e.value if isinstance(e, ast.Constant) else None for e in elts]
-            node = elts[words.index("-C") + 1] if "-C" in words[:-1] else elts[-1]
-            break
-    else:
-        if call.args:
-            words = [a.value for a in call.args if isinstance(a, ast.Constant)]
-            node = call.args[-1] if MAKES[1] in words else call.args[0]
-    while True:
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "str" and node.args:
-            node = node.args[0]
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-              and node.func.attr == "as_posix"):
-            node = node.func.value
-        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            node = node.left
-        else:
-            return node
-
-
 def unheld_repositories(text, name="<text>", left=(), prose=()):
     """Each place in a file's text where a repository is made and not held still, as
     "<name>: <function>: ... (line <line>)".
@@ -204,22 +153,22 @@ def unheld_repositories(text, name="<text>", left=(), prose=()):
     calls inside a call's arguments aside, must be git calls that set the two settings of
     HELD_STILL, or the next one a call of a function of the file that sets both and nothing
     else; any other call between, git or not, readable or not, fails. The functions named in
-    `left` give theirs neither: a repository made there must have no git command that starts
-    maintenance, read as a git call's word or as a call of a function of the file that runs
-    one, after its making in that function where it is made in a local name, anywhere in its
-    class where it is made in an attribute of self or cls, and anywhere in the file otherwise;
-    and a function listed that makes none fails. A word init or clone written as a string
-    literal of its own anywhere but as a word of a git call it reads fails, naming the place.
-    In any other string or f-string but a docstring, each command, a piece of the text between
-    line ends, &&, ||, ; and |, in which the word git comes before the word init or clone, in
-    any form, is a making, whose next two commands with the word git must set the two settings;
-    the functions named in `prose` hold such text that is never run.
+    `left` give theirs neither, and are allowed only in a file that names no command that
+    starts maintenance: a word of STARTS_MAINTENANCE in any string or f-string of the file but
+    a docstring, in a git call or not, fails each making listed there; and a function listed
+    that makes none fails. A word init or clone written as a string literal of its own
+    anywhere but as a word of a git call it reads fails, naming the place. In any other string
+    or f-string but a docstring, each command, a piece of the text between line ends, &&, ||, ;
+    and |, in which the word git comes before the word init or clone, in any form, is a making,
+    whose next two commands with the word git must set the two settings; the functions named in
+    `prose` hold such text that is never run.
 
-    What it does not read. Which repository each git call names, beyond a listed place's: a
-    setting given to another repository right after the making counts. A making whose words
-    init or clone are put together at run time, as "in" + "it", or are read from a file or
-    from outside this text. A docstring. Copies: a repository copied with its .git keeps its
-    .git/config, so a copy of a held repository is held."""
+    What it does not read. Which repository each git call names: a setting given to another
+    repository right after the making counts. Another file: a class there that inherits from a
+    listed place's class, or a function there that is handed its repository. A word, init,
+    clone or one that starts maintenance, put together at run time, as "in" + "it", or read
+    from a file or from outside this text. A docstring. Copies: a repository copied with its
+    .git keeps its .git/config, so a copy of a held repository is held."""
     tree = ast.parse(text)
     problems, read_words, used = [], set(), set()
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
@@ -230,20 +179,26 @@ def unheld_repositories(text, name="<text>", left=(), prose=()):
                                        ast.AsyncFunctionDef))
                   and node.body and isinstance(node.body[0], ast.Expr)
                   and isinstance(node.body[0].value, ast.Constant)}
-    qualnames, classes = {}, {}
+    qualnames = {}
 
-    def name_functions(node, prefix, owner):
+    def name_functions(node, prefix):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.ClassDef):
-                name_functions(child, f"{prefix}{child.name}.", child)
+                name_functions(child, f"{prefix}{child.name}.")
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 qualnames[child] = prefix + child.name
-                classes[child] = owner
-                name_functions(child, f"{prefix}{child.name}.", owner)
+                name_functions(child, f"{prefix}{child.name}.")
             else:
-                name_functions(child, prefix, owner)
+                name_functions(child, prefix)
 
-    name_functions(tree, "", None)
+    name_functions(tree, "")
+    # The first word of the file, in any string but a docstring, that starts maintenance.
+    starts = re.compile(r"(?<![\w-])(" + "|".join(STARTS_MAINTENANCE) + r")(?![\w-])")
+    strings = sorted((node for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                      and isinstance(node.value, str) and node not in docstrings),
+                     key=lambda node: (node.lineno, node.col_offset))
+    starter = next(((node.lineno, found.group(1)) for node in strings
+                    for found in [starts.search(node.value)] if found), None)
 
     def where(node):
         while node in parents:
@@ -271,13 +226,8 @@ def unheld_repositories(text, name="<text>", left=(), prose=()):
                 return True
         return False
 
-    runs_git, starters, holders = set(), set(), set()
+    holders = set()
     for function in functions:
-        words = [git_words(call) for call in own_calls(function)]
-        if any(w is not None for w in words):
-            runs_git.add(function.name)
-        if any(w and set(w) & set(STARTS_MAINTENANCE) for w in words):
-            starters.add(function.name)
         body = [s for s in function.body if not (isinstance(s, ast.Expr)
                                                  and isinstance(s.value, ast.Constant))]
         settings = [setting_of(git_words(s.value) or []) if isinstance(s, ast.Expr)
@@ -295,18 +245,10 @@ def unheld_repositories(text, name="<text>", left=(), prose=()):
                 return made[0]
             if setting_of(words):
                 return setting_of(words)
-            return "starts" if set(words) & set(STARTS_MAINTENANCE) else "git"
+            return "git"
         if call_name(call) in holders:
             return "holds"
-        if call_name(call) in starters:
-            return "starts"
         return "other"
-
-    def starts_in(scope, after=None):
-        """Whether a call in scope, or after the given call within it, starts maintenance."""
-        calls = (call for call in ast.walk(scope) if isinstance(call, ast.Call))
-        return any(kind(call) == "starts" for call in calls
-                   if after is None or (call.lineno, call.col_offset) > after)
 
     for scope in (tree, *functions):
         calls = own_calls(scope)
@@ -318,20 +260,11 @@ def unheld_repositories(text, name="<text>", left=(), prose=()):
                 continue
             if place in left:
                 used.add(place)
-                target = made_in(call)
-                locals_ = {node.id for node in ast.walk(scope)
-                           if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-                if isinstance(target, ast.Name) and target.id in locals_ and scope in qualnames:
-                    starts = starts_in(scope, (call.lineno, call.col_offset))
-                elif (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
-                      and target.value.id in ("self", "cls") and classes.get(scope)):
-                    starts = starts_in(classes[scope])
-                else:
-                    starts = starts_in(tree)
-                if starts:
+                if starter:
                     problems.append(f"{name}: {place}: a repository made by git {what} is "
-                                    f"listed as never committed to, and git starts maintenance "
-                                    f"where it can reach it (line {call.lineno})")
+                                    f"listed as never committed to, in a file that names "
+                                    f"{starter[1]} (line {call.lineno}; {starter[1]} at line "
+                                    f"{starter[0]})")
                 continue
             followers, have = [], set()
             for c, k in zip(calls[index + 1:], kinds[index + 1:]):
@@ -704,35 +637,37 @@ class HeldStill(unittest.TestCase):
                              ["t.py: <module>: git INIT written in a form this test does not "
                               "read (line 1)"])
 
-    def test_a_listed_place_needs_neither_but_nothing_that_reaches_it_starts_maintenance(self):
-        """Review R19-5, N1: held where its repository can be reached, not only in its function."""
-        local = ('class T:\n'
-                 '    def test(self):\n'
-                 '        shallow = ROOT / "b"\n'
-                 '        git(ROOT, "CLONE", "-q", "--depth", "1", "a", str(shallow))\n'
-                 '        git(shallow, "log")\n'
-                 '    def other(self):\n'
-                 '        git(self.repo, "commit", "-q")\n')
-        self.assert_problems(local, [], left={"T.test"})
-        listed = ["t.py: T.test: a repository made by git CLONE is listed as never committed to, "
-                  "and git starts maintenance where it can reach it (line 4)"]
-        self.assert_problems(local.replace('"log"', '"rebase", "main"'), listed,
-                             left={"T.test"})
-        in_self = ('class T:\n'
-                   '    def setUp(self):\n'
-                   '        subprocess.run(["git", "-C", str(self.root), "INIT", "-q"])\n'
-                   '    def test(self):\n'
-                   '        subprocess.run(["git", "-C", str(self.root), "commit", "-q"])\n'
-                   'class U:\n'
-                   '    def test(self):\n'
-                   '        git(self.repo, "commit", "-q")\n')
-        self.assert_problems(in_self, ["t.py: T.setUp: a repository made by git INIT is listed "
-                                       "as never committed to, and git starts maintenance where "
-                                       "it can reach it (line 3)"], left={"T.setUp"})
-        self.assert_problems(in_self.replace('"commit", "-q"])', '"status"])'), [],
-                             left={"T.setUp"})
-        self.assert_problems(local, ["t.py: T.gone: listed as making a repository it never "
-                                     "commits to, and makes none"], left={"T.test", "T.gone"})
+    def test_a_listed_place_needs_neither_only_in_a_file_that_names_no_maintenance(self):
+        """Reviews R19-5 and R19-10, N1, N5 and N6: a word that starts maintenance anywhere in
+        the file, in a subclass, a second helper or no git call, fails the place."""
+        setup = ('class T:\n'
+                 '    def setUp(self):\n'
+                 '        subprocess.run(["git", "-C", str(self.root), "INIT", "-q"])\n')
+        self.assert_problems(setup + '    def test(self):\n'
+                                     '        git(self.root, "add", "-A")\n', [], left={"T.setUp"})
+
+        def listed(making, word):
+            return [f"t.py: T.setUp: a repository made by git INIT is listed as never committed "
+                    f"to, in a file that names commit (line {making}; commit at line {word})"]
+
+        another_method = setup + ('    def test(self):\n'
+                                  '        git(self.root, "commit", "-q")\n')
+        self.assert_problems(another_method, listed(3, 5), left={"T.setUp"})
+        subclass = setup + ('class Later(T):\n'
+                            '    def test(self):\n'
+                            '        subprocess.run(["git", "-C", str(self.root), "commit", '
+                            '"-q"])\n')
+        self.assert_problems(subclass, listed(3, 6), left={"T.setUp"})
+        second_helper = ('def commit_once(root):\n'
+                         '    subprocess.run(["git", "-C", str(root), "commit", "-q"])\n'
+                         'def commit_twice(root):\n'
+                         '    commit_once(root)\n'
+                         + setup + '    def test(self):\n'
+                                   '        commit_twice(self.root)\n')
+        self.assert_problems(second_helper, listed(7, 2), left={"T.setUp"})
+        self.assert_problems(setup + 'VERB = "commit"\n', listed(3, 4), left={"T.setUp"})
+        self.assert_problems(setup, ["t.py: T.gone: listed as making a repository it never "
+                                     "commits to, and makes none"], left={"T.setUp", "T.gone"})
 
     def test_a_script_in_a_string_is_held_by_its_next_two_git_commands(self):
         unheld = ('SCRIPT = f"""\nmkdir "{made}" && git -C "{made}" INIT -q &&\n'

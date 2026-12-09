@@ -256,6 +256,8 @@ class Resolve(FixtureTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         answer = commit_ids.Resolver(shallow).resolve(earlier)
         self.assertEqual((answer.state, answer.commit), (commit_ids.ABSENT, None))
 
@@ -516,6 +518,8 @@ class Check(FixtureTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         code, out, err = self.run_check(shallow, False)
         self.assertEqual(code, check_ties.EXIT_REFUSED, out + err)
         self.assertIn(f"fuzz-gate-{stem}.json: its name's {stem} is a form of 2 rows of "
@@ -566,6 +570,8 @@ class Check(FixtureTest):
         shallow = self.dir / "shallow"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)],
                        check=True, capture_output=True)
+        git(shallow, "config", "gc.auto", "0")
+        git(shallow, "config", "maintenance.auto", "false")
         code, out, err = self.run_check(shallow, False)
         self.assertEqual(code, check_ties.EXIT_UNJUDGED, out + err)
         self.assertIn("check_ties: not judged: 1 ids the map, a pin or a scanned file holds",
