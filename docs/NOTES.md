@@ -9073,6 +9073,43 @@ its scratch repository's `.git`. Every other test passed. No reviewer found this
   fix. `writeup-check` gives "WRITEUP.md is current: 365 tokens, 4,060 words". No results file or
   measured source changed.
 
+### Open items that would change a keyed file
+
+2026-12-08. Before the proof record is proven at a head that holds this fix, I went through
+docs/TASKS.md, docs/REVIEW.md, docs/NOTES.md, docs/checks.md, the README and the outside
+readers' reports for every open item whose remedy would change a file the record is keyed to.
+One is made: R9-4, the comment that now says it is macOS's `wc` that counts one word under
+`LC_ALL=C` (`c29860d`). None of the others is made before `main`. Of those, 21 would untie a
+results file from the code it measured, 16 need a new measurement, and one is a design kept by
+choice. I opened the record each of these points to at this head, and each says the item is
+not made or is a step not taken, but two: the hand-made store file's line in docs/TASKS.md gave
+no reason, and the timings of the grid and the named seeds under the sanitizers had no record;
+both are below. Each kind is recorded where it was: an item not made with its reason in the
+"Carried" lines of docs/TASKS.md, a review finding in its row of docs/REVIEW.md closed with its
+reason, and a check's limit in docs/checks.md.
+
+- **Records that said less.** The hand-made store file of docs/TASKS.md now has its reason: a
+  `tests/unit` fixture is a measured path of `results/coverage.json`. RG-12's other points and
+  RG-10 are now in docs/TASKS.md, carried with the reason that holds today; RG-12's row said the
+  two parsers of `fuzz/launch.txt` could not be made one before the freeze's G-3 file was in,
+  and that file is in, so its row says the reason was corrected. The full-day round trip on both
+  hosts and the essay's render once the G-3 and capacity files were in are done, and their boxes
+  now say with what.
+- **Said nowhere until now.** G-3's target text in `scripts/targets.json` keeps "under heavy.sh",
+  the machine's wrapper, which BENCHMARKS.md glosses; I left that text as it is.
+  `test_git_env.py`'s decoy for the scripts run on their own is a clone at this tree's HEAD,
+  which is why the caller that sets `GIT_DIR` alone cannot fail for two of them (docs/checks.md);
+  a decoy at another commit is not made. That a commit whose id begins with a map row's seven hex
+  digits is made again before it is published is a practice no check enforces; `check-ties` fails
+  at such a commit only after it is made. In
+  `results/diag/counters-simd-12302019-ede0176b10bb.json`, at the same values decoded, the scalar
+  runs count more kernel runs than the AVX2 runs in both rounds (Q1 107,832 against 107,809, Q2
+  30,121 against 29,907, Q3 21,539 against 21,393, Q4 102,050 against 102,027 and Q5 747,568
+  against 747,040), which I have not explained. No time of the fixed grid's or the named seeds'
+  tests under the sanitizers or coverage is in a results file: fuzz/README.md gives the CI jobs'
+  minutes and one plain dev-build run's seconds from logs no results file holds, and measuring
+  them is not done.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
