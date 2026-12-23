@@ -529,7 +529,9 @@ class Narrowing(unittest.TestCase):
                 self.assertEqual(entry["verdict"], verdict)
 
     def test_nothing_is_narrowed_before_the_whole_step_passed_clean(self):
-        entry, given = self.run_with(NARROWED, narrowed_to=THIS_FILE)
+        failed = run_of(1, "FAIL", 1, NARROWED.expected_string)
+        entry, given = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), failed,
+                                     narrowed_to=THIS_FILE)
         self.assertEqual(given, [])
         self.assertFalse(prove.is_proven(entry), entry)
 

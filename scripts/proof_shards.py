@@ -53,7 +53,14 @@ STEP_SECONDS = {"dev-test": 5300, "asan-test": 4200, "tsan-test": 1500, "coverag
                 "py-scripts": 230, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
 FUZZ_RUN_SECONDS = 50
 FILTERED_TEST_SECONDS = 30
-NARROWED_SECONDS = 10
+# One run of a test file a fault is narrowed to: the slow ones, and any other.
+FILE_SECONDS = {"tests/scripts/test_render_writeup.py": 29, "tests/scripts/test_check_sh.py": 20,
+                "tests/scripts/test_render_results.py": 20,
+                "tests/scripts/test_check_compare.py": 15,
+                "tests/scripts/test_prove_checks.py": 12, "tests/scripts/test_check_ties.py": 12,
+                "tests/scripts/test_commit_ids.py": 10, "tests/scripts/test_fetch_data.py": 10,
+                "tests/scripts/test_run_bench.py": 8, "tests/scripts/test_fuzz_g3.py": 8}
+OTHER_FILE_SECONDS = 2
 OTHER_SECONDS = 5
 REBUILD_SECONDS = 45
 # The first build of the preset a step needs.
@@ -82,7 +89,7 @@ def host_of(fault):
 def seconds_of(fault):
     """About how long a fault takes: its step twice, and the rebuilds."""
     if narrowed_file(fault):
-        return 2 * NARROWED_SECONDS
+        return 2 * FILE_SECONDS.get(narrowed_file(fault), OTHER_FILE_SECONDS)
     if "--test-regex" in fault.arguments:
         step = FILTERED_TEST_SECONDS
     elif fault.check.startswith("fuzz-"):
