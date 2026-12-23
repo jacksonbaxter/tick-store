@@ -282,7 +282,7 @@ hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`
 
 The fault proof record, `results/check-proofs.json`, is kept by the content of what it proves,
 not by a commit's id. `scripts/prove_checks.py` writes it in the schema
-`tick-store-check-proofs-2` with `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
+`tick-store-check-proofs-3` with `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
 mode, blob id and path of every file of HEAD's tree outside its `NOT_CODE` (the record itself,
 `results/coverage.json`, every `*.md` file, `faults/` and the prover), read from the tree with
 git's own pathspecs, the paths `git rev-list -1 HEAD -- . <NOT_CODE>` looks at. No commit id,
@@ -320,6 +320,51 @@ finds by a pattern adds nothing to the fingerprint; the map is a keyed file, hel
 key instead.
 `prove_checks.py --key` prints the key and the source commit, and `--fingerprints` each
 listed fault's fingerprint as the prover, run as a program, holds it; neither proves anything.
+
+### The proof in parallel jobs
+
+`.github/workflows/proof.yml` runs the proof as parallel jobs on GitHub's hosted runners. It starts
+only by hand, uses no secret, and has read permission alone, so it changes nothing here: its
+result is an artifact. `scripts/proof_shards.py` splits the listed faults into shards, a function
+of the fault list and a table of rough times, so every job works out the same split. The six
+faults in sources only an arm64 build compiles go to a macOS job, and the rest to Linux jobs.
+
+**Narrowed faults did not run the whole step.** A fault of `py-scripts` whose expected string
+names one test, as most do, runs only the test file that holds the test, once clean and once
+faulted (`prove_checks.py --narrow`, by `check.sh --py-files`). The verdict is judged as any
+other: the clean run must pass, and the faulted one must fail with the expected exit code and
+string. A failure there is a failure of the whole step, because the step runs each file in a
+process of its own, puts each one's output in its log, and exits 1 when any fails. What it does
+not show is the whole step run with that fault applied. It assumes that no other test file changes
+what this one does; the whole step's clean run, which every shard makes before it narrows
+anything, shows only that the files pass together on the clean tree. A fault whose text names no
+one test runs the whole step, as does every fault of another step.
+
+Each entry of the record says which it was, in `narrowed_to`: the file, or null for the whole
+step. It also names its own platform, compiler, GitHub Actions run and shard, null for a run made
+elsewhere. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
+narrowed entries. Each fault keeps a clean run of its own: one shared by a shard's faults would
+show less, since a test that fails now and then, or a machine that changes during the job, is
+seen by a run beside each fault and not by one at the start.
+
+The joiner judges each entry again from its fields. It refuses records of different content keys,
+an entry whose fingerprint is not the fault's now, a fault that is unproven, in two places or
+missing, and a narrowed entry with no clean run of the whole step from its own shard; then it
+writes nothing. `ties-measured-code-changed` is the one fault a joined record may lack, and the
+record names it in `left_for_last`: its step, `check-ties`, passes only on a tree whose committed
+record is of the tree's key. So the full proof takes these steps:
+
+```sh
+gh workflow run proof.yml --ref <branch>
+gh run download <run id> -n check-proofs -D build/joined
+cp build/joined/check-proofs.json results/check-proofs.json
+python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
+git add README.md WRITEUP.md results/check-proofs.json && git commit
+python3 -I scripts/prove_checks.py --only ties-measured-code-changed
+```
+
+The last command adds its entry to the record, and the pages are rendered and committed once more.
+None of the files committed is in the content key, so the record stays that of the tree.
 
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
 `prove_checks.py` before it clones anything, and `check_ties.py`, `check_hygiene.py`,
