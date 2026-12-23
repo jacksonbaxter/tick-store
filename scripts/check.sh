@@ -282,6 +282,10 @@ test_preset() {
     total=$(sed -n 's/.*tests passed, [0-9]* tests failed out of \([0-9]*\).*/\1/p' "$log")
     [[ -n $total ]] || total=$(sed -n 's/.*tests passed out of \([0-9]*\).*/\1/p' "$log")
     skipped=$(grep -c '(Skipped)' "$log")
+    if [[ $? -gt 1 ]]; then
+        echo "grep failed, so how many tests were skipped is not known"
+        return 1
+    fi
     NOTE="${total:-no} tests"
     [[ -z $exclude ]] || NOTE="$NOTE, leaving out -E '$exclude'"
     if [[ $skipped -gt 0 ]]; then
@@ -328,10 +332,14 @@ step_oracle() {
 step_acceptance() {
     TICK_STORE_TOOLS=$DEV_BUILD/tools run_unittests "$1" python3 tests/acceptance/test_*.py ||
         return 1
-    if grep '^OK (' "$1"; then
-        echo "an acceptance test was skipped or is expected to fail"
-        return 1
-    fi
+    # -q, since GNU grep refuses to print into the file it reads. It exits 1 if it found nothing,
+    # and above 1 if it could not look.
+    grep -q '^OK (' "$1"
+    case $? in
+        0) echo "an acceptance test was skipped or is expected to fail"; return 1 ;;
+        1) return 0 ;;
+        *) echo "grep failed, so whether a test was skipped is not known"; return 1 ;;
+    esac
 }
 
 # The sources this host does not compile, which clang-tidy therefore cannot see: those of
@@ -364,7 +372,7 @@ tracked_sources() {
     if [[ $(git rev-parse --show-toplevel 2>/dev/null) == "$ROOT" ]]; then
         git ls-files 'src/*.cpp' 'tests/*.cpp' 'fuzz/*.cpp' 'tools/*.cpp' 'bench/*.cpp'
     elif exported_tree; then
-        find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort
+        (set -o pipefail; find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort)
     else
         echo "neither a git work tree nor an exported tree with a COMMIT file, so no sources"
         return 1
