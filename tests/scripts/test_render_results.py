@@ -3717,6 +3717,14 @@ class ProofsBlockTest(Scratch):
                       "and then faulted, not the whole `py-scripts` step, which ran whole on the "
                       "clean tree once in each job that did so.", self.paragraph())
 
+    def test_runs_made_outside_ci_are_said_to_be_so(self):
+        document = proofs_document(["PROVEN", "PROVEN"])
+        for entry, run in zip(document["faults"], ("7", None, "7")):
+            entry["ci_run"] = run
+        self.write_proofs(document)
+        self.assertEqual(self.render().returncode, 0)
+        self.assertIn("1 run of these was made on a machine outside CI.", self.paragraph())
+
     def test_a_fault_left_for_last_is_said_to_be_so(self):
         document = dict(proofs_document(["PROVEN"]), left_for_last=["last-fault"])
         self.write_proofs(document, prover=prover_text(["fault-0", "last-fault"]))

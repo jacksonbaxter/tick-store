@@ -1,8 +1,8 @@
 diff --git a/scripts/check.sh b/scripts/check.sh
-index ee20369..a3c772d 100755
+index d8b9587..0d9cf95 100755
 --- a/scripts/check.sh
 +++ b/scripts/check.sh
-@@ -517,7 +517,7 @@ step_py_scripts() {
+@@ -533,7 +533,7 @@ step_py_scripts() {
      for file in ${PY_FILES//,/ }; do
          if ! printf '%s\n' "${all[@]}" | grep -qxF -- "$file"; then
              echo "$file is not one of py-scripts' test files"

@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 5c991fe..aff76c7 100644
+index c35746b..84f91c0 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -132,7 +132,7 @@ def split(faults):
+@@ -143,7 +143,7 @@ def split(faults):
              bins = fill(mine, count)
              if max(shard["seconds"] for shard in bins) <= limit:
                  break

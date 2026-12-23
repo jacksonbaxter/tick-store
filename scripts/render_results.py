@@ -4605,6 +4605,10 @@ def render_proofs(path, prover=None):
         text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
                  "names the fault, clean and then faulted, not the whole `py-scripts` step, which "
                  "ran whole on the clean tree once in each job that did so.")
+    local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
+    if local:
+        text += (f" {counted_with(local, 'run')} of these "
+                 f"{'was' if local == 1 else 'were'} made on a machine outside CI.")
     if prover is not None:
         listed, listed_controls = listed_faults(Path(prover).read_text(encoding="utf-8"))
         proven = {entry.get("fault_id") for entry in faults if entry.get("verdict") == "PROVEN"}

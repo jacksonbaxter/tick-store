@@ -1,5 +1,5 @@
 diff --git a/scripts/render_results.py b/scripts/render_results.py
-index a4c4fa9..13d4b7a 100644
+index 7368cad..850e02f 100644
 --- a/scripts/render_results.py
 +++ b/scripts/render_results.py
 @@ -4601,7 +4601,7 @@ def render_proofs(path, prover=None):

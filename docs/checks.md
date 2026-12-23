@@ -326,8 +326,15 @@ listed fault's fingerprint as the prover, run as a program, holds it; neither pr
 `.github/workflows/proof.yml` runs the proof as parallel jobs on GitHub's hosted runners. It starts
 only by hand, uses no secret, and has read permission alone, so it changes nothing here: its
 result is an artifact. `scripts/proof_shards.py` splits the listed faults into shards, a function
-of the fault list and a table of rough times, so every job works out the same split. The six
-faults in sources only an arm64 build compiles go to a macOS job, and the rest to Linux jobs.
+of the fault list and a table of rough times, so every job works out the same split.
+
+The six faults in sources only an arm64 build compiles are a shard of their own, `macos-01`, and
+the rest are Linux shards. The proof does not depend on GitHub's macOS runners, which are sometimes
+not to be had: by default the workflow runs the Linux shards alone, and `macos-01` is a run of its
+own, started again by itself if it must be, or runs on a local Mac. An entry made on a local
+machine has a null `ci_run`, and the statement and the README's paragraph count such entries. The
+joiner takes them as it takes any other, only at this tree's content key and with the faults'
+fingerprints as they are now.
 
 **Narrowed faults did not run the whole step.** A fault of `py-scripts` whose expected string
 names one test, as most do, runs only the test file that holds the test, once clean and once
@@ -341,8 +348,8 @@ anything, shows only that the files pass together on the clean tree. A fault who
 one test runs the whole step, as does every fault of another step.
 
 Each entry of the record says which it was, in `narrowed_to`: the file, or null for the whole
-step. It also names its own platform, compiler, GitHub Actions run and shard, null for a run made
-elsewhere. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
+step. It also names its own platform, compiler, GitHub Actions run, null for one made outside CI,
+and shard. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
 narrowed entries. Each fault keeps a clean run of its own: one shared by a shard's faults would
 show less, since a test that fails now and then, or a machine that changes during the job, is
 seen by a run beside each fault and not by one at the start.
@@ -356,8 +363,17 @@ record is of the tree's key. So the full proof takes these steps:
 
 ```sh
 gh workflow run proof.yml --ref <branch>
-gh run download <run id> -n check-proofs -D build/joined
-cp build/joined/check-proofs.json results/check-proofs.json
+gh run download <run id> -n check-proofs-linux -D build/linux
+
+# The arm64 shard on a local Mac, at the same commit, with the toolchain in the environment:
+scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp  # fetches the pinned sources
+python3 -I scripts/proof_shards.py run macos-01 --record build/arm64/check-proofs.json
+# or on GitHub, as a run of its own:
+gh workflow run proof.yml --ref <branch> -f host=macos
+gh run download <run id> -n check-proofs-macos -D build/arm64
+
+python3 -I scripts/proof_shards.py join build/linux/check-proofs.json \
+    build/arm64/check-proofs.json --output results/check-proofs.json
 python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
 git add README.md WRITEUP.md results/check-proofs.json && git commit
 python3 -I scripts/prove_checks.py --only ties-measured-code-changed

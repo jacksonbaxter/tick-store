@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 42c9ed4..35ebc58 100644
+index 9953333..dbc7b40 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4103,7 +4103,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False):
+@@ -4126,7 +4126,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False):
          "baseline_passed": False,
          "verdict": "NOT RUN",
      }

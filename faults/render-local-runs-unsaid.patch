@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index 7368cad..84a7dce 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4606,7 +4606,7 @@ def render_proofs(path, prover=None):
+                  "names the fault, clean and then faulted, not the whole `py-scripts` step, which "
+                  "ran whole on the clean tree once in each job that did so.")
+     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
+-    if local:
++    if local == len(entries):
+         text += (f" {counted_with(local, 'run')} of these "
+                  f"{'was' if local == 1 else 'were'} made on a machine outside CI.")
+     if prover is not None:

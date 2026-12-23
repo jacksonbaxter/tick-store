@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 5c991fe..427f147 100644
+index c35746b..9317c2f 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -190,7 +190,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+@@ -204,7 +204,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
          if entry["narrowed_to"] != narrowed_file(fault):
              problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
                              f"{narrowed_file(fault)!r}")

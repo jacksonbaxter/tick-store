@@ -9273,13 +9273,17 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
 - **The last fault.** In a scratch clone holding the pilot's joined record as the committed one,
   `prove_checks.py --only ties-measured-code-changed` gave "baseline True, exit 1, PROVEN" and
   added its entry to that record.
-- **Shown failing.** The new checks have 25 faults: the split and the join (`shards-*`, `join-*`),
+- **The arm64 shard.** On the day of the pilot GitHub's macOS runners often never started a job, so
+  the workflow runs the Linux shards alone unless asked, and the arm64 shard can run by itself
+  there or on a local Mac. Its entries then have a null `ci_run`, and the record and the README
+  count them as made outside CI.
+- **Shown failing.** The new checks have 30 faults: the split and the join (`shards-*`, `join-*`),
   the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
   `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on
-  narrowed faults and the new workflow. Run with `--narrow` on macOS, 24 were PROVEN and the
-  control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test stopped on an error
-  of its own, not on its assertion. I corrected the test, and the second run on
-  GitHub gave PROVEN.
+  narrowed and local runs, and the new workflow. In a first run of 25 with `--narrow` on macOS, 24
+  were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
+  stopped on an error of its own, not on its assertion. I corrected the test, and the second run
+  on GitHub gave PROVEN.
 - **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
   on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
   made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".

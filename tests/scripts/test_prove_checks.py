@@ -605,6 +605,16 @@ class Narrowing(unittest.TestCase):
             said = prove.record_of("key", "commit", entries, [])["statement"]
             self.assertNotIn("whole step", said)
 
+    def test_the_record_says_how_many_runs_ci_did_not_make(self):
+        entries = {FAULT.id: {"fault_id": FAULT.id, "ci_run": None},
+                   NARROWED.id: {"fault_id": NARROWED.id, "ci_run": "7"}}
+        with unittest.mock.patch.object(prove, "FAULTS", (FAULT, NARROWED)):
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertIn("1 of these 2 runs were made on a machine outside CI", said)
+            entries[FAULT.id]["ci_run"] = "7"
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertNotIn("outside CI", said)
+
     def test_cached_bytecode_is_dropped_before_each_run(self):
         SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
         root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))

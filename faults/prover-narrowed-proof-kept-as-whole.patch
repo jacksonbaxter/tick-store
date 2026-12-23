@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 42c9ed4..976b26b 100644
+index 9953333..de1dbb2 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4239,8 +4239,7 @@ def main(argv=None):
+@@ -4266,8 +4266,7 @@ def main(argv=None):
      for fault in chosen:
          known = entries.get(fault.id)
          # A narrowed proof stands only where a narrowed one is asked for.

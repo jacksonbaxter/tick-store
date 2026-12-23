@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 5c991fe..fc2957c 100644
+index c35746b..520c3a3 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -166,7 +166,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+@@ -180,7 +180,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
      """Why an entry does not prove its fault, judged from its fields, not from its verdict's
      word alone."""
      problems = []

@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 5c991fe..f45eed1 100644
+index c35746b..f54aa64 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -204,7 +204,7 @@ def join(records, chosen, key, fingerprints):
+@@ -218,7 +218,7 @@ def join(records, chosen, key, fingerprints):
          if not isinstance(document, dict) or document.get("schema") != prove_checks.SCHEMA:
              problems.append(f"{name}: not a record of the schema {prove_checks.SCHEMA}")
              continue

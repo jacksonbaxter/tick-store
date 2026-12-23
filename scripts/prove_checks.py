@@ -3712,6 +3712,29 @@ FAULTS = (
           "FAIL: test_it_starts_only_by_hand_with_no_secret_and_read_only (__main__.Workflow"),
     Fault("actionlint-broken-proof-workflow", "actionlint", "the proof's workflow names a matrix "
           "key that does not exist", CHECK_FAILED, "no_such_runner", break_proof_workflow),
+    Fault("shards-host-ignored", "py-scripts",
+          "proof_shards.py plans every host's shards when one is named, so a run waits on macOS "
+          "runners",
+          CHECK_FAILED,
+          "FAIL: test_each_hosts_shards_are_the_same_planned_alone_or_together (__main__.Split"),
+    Fault("join-one-host-over-the-record", "py-scripts",
+          "proof_shards.py writes one host's faults alone over the committed record",
+          CHECK_FAILED,
+          "FAIL: test_one_hosts_faults_are_joined_apart_and_then_with_the_rest "
+          "(__main__.JoinFiles"),
+    Fault("join-local-run-at-another-key-taken", "py-scripts",
+          "proof_shards.py joins a record made outside CI whatever its content key",
+          CHECK_FAILED,
+          "FAIL: test_a_shard_run_outside_ci_is_joined_only_at_this_key_and_these_fingerprints "
+          "(__main__.Join"),
+    Fault("prover-local-runs-unsaid", "py-scripts",
+          "the record's statement does not say that some of its runs were made outside CI",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_runs_ci_did_not_make (__main__.Narrowing"),
+    Fault("render-local-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some runs were made outside CI",
+          CHECK_FAILED,
+          "FAIL: test_runs_made_outside_ci_are_said_to_be_so (__main__.ProofsBlockTest"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
@@ -4164,6 +4187,10 @@ def record_of(key, commit, entries, clean_runs):
                       "test file narrowed_to names. The whole step passed on the clean tree once "
                       "in each run that did so, as whole_step_clean lists; it was not run whole "
                       "with those faults applied.")
+    local = sum(1 for entry in ordered if "ci_run" in entry and entry["ci_run"] is None)
+    if local:
+        statement += (f" {local} of these {len(ordered)} runs were made on a machine outside CI, "
+                      "not by a GitHub Actions run: their ci_run is null.")
     return {
         "schema": SCHEMA,
         "content_key": key,

@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 42c9ed4..8c61354 100644
+index 9953333..6ec5830 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4249,7 +4249,7 @@ def main(argv=None):
+@@ -4276,7 +4276,7 @@ def main(argv=None):
          if narrowed_to and may_narrow is None:
              print(f"{NARROWED_STEP}: the whole step, clean ...", flush=True)
              began = time.monotonic()

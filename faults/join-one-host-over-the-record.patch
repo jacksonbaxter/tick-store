@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index c35746b..4a2bdce 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -249,7 +249,7 @@ def run_prover(*arguments, **options):
+ 
+ 
+ def join_files(paths, output, only, host=None):
+-    if (only or host) and output.resolve() == prove_checks.OUTPUT.resolve():
++    if only and output.resolve() == prove_checks.OUTPUT.resolve():
+         raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
+                          f"written to {prove_checks.OUTPUT.name}")
+     # As the prover, run as a program, prints them: loaded as a module it has others.

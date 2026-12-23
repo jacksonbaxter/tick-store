@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Splits the fault proof into shards that run as separate jobs, and joins their records.
 
-    python3 -I scripts/proof_shards.py plan [--only id,id]
+    python3 -I scripts/proof_shards.py plan [--only id,id] [--host linux|macos]
     python3 -I scripts/proof_shards.py run SHARD --record FILE [--only id,id] [--raw-logs DIR]
     python3 -I scripts/proof_shards.py join RECORD... --output FILE [--only id,id]
+                                            [--host linux|macos]
 
 plan prints the shards as one line of JSON, the matrix of .github/workflows/proof.yml: each
 shard's name, its runner, and whether it needs the comparison's Python environment. The split is
 a function of scripts/prove_checks.py's fault list and the seconds below alone, so every job of a
 run works out the same one. Each listed fault is in exactly one shard, but for those of
 LEFT_FOR_LAST, which are in one only when --only names them. A fault in a source only arm64
-compiles goes to a macOS shard, and every other to a Linux one.
+compiles goes to a macOS shard, and every other to a Linux one. With --host only that host's
+shards are planned, or joined; they are the same shards either way.
 
 run proves a shard's faults with prove_checks.py --narrow, which does the judging, and exits as
-it does: 1 if any fault went unproven.
+it does: 1 if any fault went unproven. It needs no GitHub job: a macOS shard runs on any arm64
+Mac with the pinned tools, and its entries then say that no CI run made them.
 
 join makes one record of the shards' records, or of the committed record and the last fault's. It
 judges each entry again from what it holds, and refuses, with every reason, exit 1 and nothing
@@ -21,8 +24,8 @@ written: a record of another schema or content key; an entry whose fingerprint o
 the listed fault's now, that is not proven, or that does not say where it was made; a fault
 proven twice, not at all, or not asked for; and a narrowed entry that names another file than the
 fault's, or whose shard has no clean run of the whole step. Faults of LEFT_FOR_LAST may be
-missing, and the record then names them. With --only it joins those faults alone, and will not
-write that over the committed record.
+missing, and the record then names them. With --only or --host it joins those faults alone, and
+will not write that over the committed record; what it writes can be joined with the rest later.
 
 Standard library only.
 """
@@ -146,8 +149,11 @@ def split(faults):
     return shards
 
 
-def chosen_faults(only):
-    """The faults a run is of: those named, or every listed one but those left for last."""
+def chosen_faults(only, host=None):
+    """The faults a run is of: those named, or every listed one but those left for last; and of
+    these, one host's alone if it is named."""
+    if host:
+        return [fault for fault in chosen_faults(only) if host_of(fault) == host]
     if not only:
         return [fault for fault in prove_checks.FAULTS
                 if fault.id not in prove_checks.LEFT_FOR_LAST]
@@ -242,8 +248,8 @@ def run_prover(*arguments, **options):
                           text=True, **options)
 
 
-def join_files(paths, output, only):
-    if only and output.resolve() == prove_checks.OUTPUT.resolve():
+def join_files(paths, output, only, host=None):
+    if (only or host) and output.resolve() == prove_checks.OUTPUT.resolve():
         raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
                          f"written to {prove_checks.OUTPUT.name}")
     # As the prover, run as a program, prints them: loaded as a module it has others.
@@ -254,7 +260,7 @@ def join_files(paths, output, only):
     held = {entry.get("fault_id") for _, document in records if isinstance(document, dict)
             for entry in document.get("faults", [])}
     # A fault left for last is asked for once a record holds it.
-    chosen = chosen_faults(only) if only else [
+    chosen = chosen_faults(only, host) if only or host else [
         fault for fault in prove_checks.FAULTS
         if fault.id not in prove_checks.LEFT_FOR_LAST or fault.id in held]
     key = prove_checks.content_key()
@@ -286,14 +292,19 @@ def main(argv=None):
     joining.add_argument("--output", type=Path, required=True)
     for command in (plan, run, joining):
         command.add_argument("--only", help="comma-separated fault ids, in place of all")
+    for command in (plan, joining):
+        command.add_argument("--host", choices=[*RUNNERS], help="this host's faults alone")
     args = parser.parse_args(argv)
 
     if args.command == "join":
-        return join_files(args.records, args.output, args.only)
-    shards = split(chosen_faults(args.only))
+        return join_files(args.records, args.output, args.only, args.host)
     if args.command == "plan":
+        shards = split(chosen_faults(args.only, args.host))
+        if not shards:
+            raise SystemExit(f"proof_shards: none of these faults runs on {args.host}")
         print(json.dumps(matrix(shards), separators=(",", ":")))
         return 0
+    shards = split(chosen_faults(args.only))
     if args.shard not in shards:
         raise SystemExit(f"proof_shards: no shard {args.shard}: {', '.join(shards)}")
     raw_logs = ("--raw-logs", str(args.raw_logs)) if args.raw_logs else ()

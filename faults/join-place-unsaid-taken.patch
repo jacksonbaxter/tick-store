@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 5c991fe..7a3214c 100644
+index c35746b..5c7f230 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -181,7 +181,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+@@ -195,7 +195,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
          problems.append(f"not proven: {entry.get('verdict')!r}, baseline passed "
                          f"{entry.get('baseline_passed')!r}, exit {entry.get('actual_exit')!r}, "
                          f"matched {entry.get('matched_string')!r}")

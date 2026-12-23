@@ -79,6 +79,17 @@ class Split(unittest.TestCase):
         self.assertLessEqual(sum(shards.MOST_SHARDS.values()), 20)
         self.assertLessEqual(shards.MOST_SHARDS["macos"], 5)
 
+    def test_each_hosts_shards_are_the_same_planned_alone_or_together(self):
+        together = shards.split(shards.chosen_faults(None))
+        apart = {host: shards.split(shards.chosen_faults(None, host)) for host in shards.RUNNERS}
+        for host, alone in apart.items():
+            self.assertTrue(alone and all(name.startswith(host) for name in alone), host)
+        self.assertEqual({**apart["linux"], **apart["macos"]}, together)
+
+    def test_a_plan_with_no_shard_is_an_error(self):
+        with self.assertRaisesRegex(SystemExit, "none of these faults runs on linux"):
+            shards.main(["plan", "--only", "crc32c-armv8-last-byte", "--host", "linux"])
+
     def test_an_unknown_fault_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "unknown faults: .'no-such-fault'"):
             shards.chosen_faults("no-such-fault")
@@ -127,6 +138,17 @@ class Join(unittest.TestCase):
     def test_another_content_key_is_refused(self):
         self.assert_refused("made at content key", record_of(
             *map(entry_of, FAULTS), content_key="sha256:" + "b" * 64))
+
+    def test_a_shard_run_outside_ci_is_joined_only_at_this_key_and_these_fingerprints(self):
+        ci = record_of(entry_of(NARROW), entry_of(CONTROL))
+        where = {"platform": "Darwin arm64", "ci_run": None, "shard": "macos-01"}
+        local = record_of(entry_of(WHOLE, **where), whole_step_clean=[])
+        entries, _, problems = self.join(ci, local)
+        self.assertEqual(problems, [])
+        self.assertEqual((entries["whole"]["ci_run"], entries["narrow"]["ci_run"]), (None, "1"))
+        self.assert_refused("made at content key", ci, dict(local, content_key="sha256:0"))
+        self.assert_refused("whole: its fingerprint is 'old'", ci, record_of(
+            entry_of(WHOLE, **where, fingerprint="old"), whole_step_clean=[]))
 
     def test_another_schema_is_refused(self):
         self.assert_refused("not a record of the schema", record_of(
@@ -205,14 +227,14 @@ class JoinFiles(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def join(self, *documents, only=None, output=None):
+    def join(self, *documents, only=None, output=None, host=None):
         paths = []
         for index, document in enumerate(documents):
             paths.append(self.root / f"{index}.json")
             paths[-1].write_text(json.dumps(document), encoding="utf-8")
         self.said = io.StringIO()
         with contextlib.redirect_stderr(self.said), contextlib.redirect_stdout(self.said):
-            return shards.join_files(paths, output or self.output, only)
+            return shards.join_files(paths, output or self.output, only, host)
 
     def test_a_refusal_exits_1_and_writes_nothing(self):
         self.assertEqual(self.join(record_of(entry_of(CONTROL))), 1)
@@ -235,6 +257,21 @@ class JoinFiles(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "some faults alone are not the proof"):
             self.join(document, only="narrow")
         self.assertEqual(self.join(document, only="narrow", output=self.root / "some.json"), 0)
+
+
+    def test_one_hosts_faults_are_joined_apart_and_then_with_the_rest(self):
+        ci, local = record_of(entry_of(CONTROL)), record_of(entry_of(NARROW))
+        with unittest.mock.patch.object(shards, "host_of", lambda fault: "macos" if fault is NARROW
+                                        else "linux"):
+            with self.assertRaisesRegex(SystemExit, "some faults alone are not the proof"):
+                self.join(ci, host="linux")
+            some = self.root / "linux.json"
+            self.assertEqual(self.join(ci, host="linux", output=some), 0, self.said.getvalue())
+            self.assertEqual(self.join(ci), 1)
+            linux = json.loads(some.read_text(encoding="utf-8"))
+            self.assertEqual(self.join(linux, local), 0, self.said.getvalue())
+        joined = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual([entry["fault_id"] for entry in joined["faults"]], ["narrow", "control"])
 
 
 class Workflow(unittest.TestCase):
