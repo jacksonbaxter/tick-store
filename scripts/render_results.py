@@ -4675,6 +4675,8 @@ def main(argv=None):
         description="Generate RESULTS.md's results tables and the README's headline.")
     parser.add_argument("--check", action="store_true",
                         help="exit 1 if a block of either file is stale")
+    parser.add_argument("--pages-only", action="store_true",
+                        help="with --check, do not ask whether G-3 ran on today's code")
     parser.add_argument("--readme", type=Path, default=DEFAULT_README,
                         help="the file with the headline block")
     parser.add_argument("--results-md", type=Path, default=DEFAULT_RESULTS_MD,
@@ -4689,6 +4691,8 @@ def main(argv=None):
     parser.add_argument("--targets-root", type=Path, default=REPO_ROOT,
                         help="the folder the targets' results paths are relative to")
     args = parser.parse_args(argv)
+    if args.pages_only and not args.check:
+        parser.error("--pages-only goes with --check")
 
     if not validate(sorted(args.results.glob("*.json")), args.pins):
         print("render_results: a results file failed validation", file=sys.stderr)
@@ -4702,7 +4706,8 @@ def main(argv=None):
     fuzz_paths = sorted((args.targets_root / "results").glob("fuzz-g3-*.json"))
     fuzz_code = validate(fuzz_paths, None, CHECK_FUZZ,
                          ("--cmake", str(args.targets_root / "fuzz" / "CMakeLists.txt"),
-                          "--repo", str(args.targets_root)),
+                          "--repo", str(args.targets_root),
+                          *(["--content-only"] if args.pages_only else [])),
                          echo=True)
     if fuzz_code not in (0, EXIT_UNJUDGED):
         print("render_results: a fuzzing results file failed validation", file=sys.stderr)
