@@ -248,7 +248,7 @@ run_step() {
     NOTE=
     SKIP_REASON=
     start=$SECONDS
-    "step_${name//-/_}" "$log" >"$log" 2>&1 9>&-
+    "step_${name//-/_}" "$log" >"$log" 2>&1
     code=$?
     if [[ -n $SKIP_REASON && $NO_SKIPS -eq 1 ]]; then
         echo "--no-skips: $SKIP_REASON" >>"$log"
@@ -643,7 +643,7 @@ for step in $STEPS; do
     if [[ $QUICK -eq 1 ]] && quick_skips "$step"; then
         record "$step" SKIP - 0 "--quick"
     else
-        run_step "$step"
+        run_step "$step" 9>&-
     fi
 done
 
