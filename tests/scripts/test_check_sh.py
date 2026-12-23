@@ -135,6 +135,37 @@ class CheckScript(unittest.TestCase):
         for target in targets:
             self.assertIn(f"run_fuzzer \"$1\" {target}; }}", script)
 
+    def test_fast_picks_its_own_steps(self):
+        for narrowed in (["--quick"], ["--only", "hygiene"], ["--test-regex", "Itch"]):
+            done = self.run_script("--fast", *narrowed)
+            self.assertEqual(done.returncode, 2, narrowed)
+            self.assertIn("--fast picks its own steps", done.stderr)
+
+    def test_fast_ends_with_what_failed_and_exits_1(self):
+        # Stand-ins for the build and its tests: the build passes and builds nothing, so what
+        # needs its programs fails, and every step after a failure still runs.
+        tools = self.logs / "tools"
+        tools.mkdir()
+        for tool in ("cmake", "ctest"):
+            (tools / tool).write_text(f'#!/bin/sh\necho "$@" >>"{self.logs}/{tool}.calls"\n')
+            (tools / tool).chmod(0o755)
+        env = dict(self.env, PATH=f"{tools}{os.pathsep}{self.env['PATH']}",
+                   ACTIONLINT=str(self.logs / "no-such-actionlint"))
+        done = self.run_script("--fast", env=env)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        status = self.summary()
+        self.assertEqual(status["dev-build"], "PASS")
+        self.assertEqual(status["actionlint"], "FAIL")
+        self.assertEqual(status["hygiene"], "PASS")
+        self.assertNotIn("check-ties", status)
+        ending = done.stdout.rstrip().rpartition("\n\n")[2].splitlines()
+        self.assertEqual([line.split(",")[0].removeprefix("FAILED: ") for line in ending],
+                         [step for step in status if status[step] != "PASS"])
+        # Its build is its own, and its tests run on every processor.
+        self.assertIn("-B build/fast", (self.logs / "cmake.calls").read_text())
+        self.assertIn(f"--test-dir build/fast --output-on-failure --parallel {os.cpu_count()}",
+                      (self.logs / "ctest.calls").read_text())
+
     def exported_copy(self):
         """This tree's tracked files as a sync to the Linux host exports them: no .git, and a
         COMMIT file. Under build/, so git finds the repository above it, not one of its own."""
