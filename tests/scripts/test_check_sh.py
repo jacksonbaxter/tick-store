@@ -9,6 +9,7 @@ hide: a failed step gives a non-zero exit and is named, the steps after it still
 skip is never counted as a pass.
 """
 
+import fcntl
 import fnmatch
 import os
 import re
@@ -151,10 +152,16 @@ class CheckScript(unittest.TestCase):
             (tools / tool).chmod(0o755)
         env = dict(self.env, PATH=f"{tools}{os.pathsep}{self.env['PATH']}",
                    ACTIONLINT=str(self.logs / "no-such-actionlint"))
+        # A program left by an earlier build, which this one no longer makes.
+        stale = REPO_ROOT / "build" / "fast" / "tools" / "tick_query"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text("#!/bin/sh\n")
         done = self.run_script("--fast", env=env)
         self.assertEqual(done.returncode, 1, done.stdout)
         status = self.summary()
         self.assertEqual(status["dev-build"], "PASS")
+        self.assertFalse(stale.exists())
+        self.assertEqual(status["acceptance"], "FAIL")
         self.assertEqual(status["actionlint"], "FAIL")
         self.assertEqual(status["hygiene"], "PASS")
         self.assertNotIn("check-ties", status)
@@ -165,6 +172,44 @@ class CheckScript(unittest.TestCase):
         self.assertIn("-B build/fast", (self.logs / "cmake.calls").read_text())
         self.assertIn(f"--test-dir build/fast --output-on-failure --parallel {os.cpu_count()}",
                       (self.logs / "ctest.calls").read_text())
+
+    def test_a_second_run_in_a_log_folder_is_refused_and_changes_nothing(self):
+        (self.logs / "summary.tsv").write_text("the first run's\n")
+        with (self.logs / ".lock").open("w") as first_run:
+            fcntl.flock(first_run, fcntl.LOCK_EX)
+            done = self.run_script("--only", "hygiene")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("another run is using", done.stderr)
+        self.assertEqual((self.logs / "summary.tsv").read_text(), "the first run's\n")
+        self.assertEqual(self.run_script("--only", "hygiene").returncode, 0)
+
+    def test_a_step_whose_result_went_missing_fails_the_run(self):
+        actionlint = self.logs / "actionlint"
+        actionlint.write_text(f'#!/bin/sh\n: >"{self.logs}/summary.tsv"\n')
+        actionlint.chmod(0o755)
+        done = self.run_script("--only", "check-results,actionlint",
+                               env=dict(self.env, ACTIONLINT=str(actionlint)))
+        self.assertEqual(self.summary(), {"actionlint": "PASS"})
+        self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_a_skipped_acceptance_test_fails_the_step(self):
+        tree = self.exported_copy()
+        folder = tree / "tests" / "acceptance"
+        shutil.rmtree(folder)
+        folder.mkdir()
+        (self.logs / "cmake").write_text("#!/bin/sh\n")
+        (self.logs / "cmake").chmod(0o755)
+        env = dict(self.env, PATH=f"{self.logs}{os.pathsep}{self.env['PATH']}")
+        for mark, expected in (("", 0), ("@unittest.skip('later')", 1),
+                               ("@unittest.expectedFailure", 1)):
+            (folder / "test_one.py").write_text(
+                "import unittest\nclass One(unittest.TestCase):\n"
+                f"    def test_a(self): pass\n    {mark}\n"
+                f"    def test_b(self): assert not {'Failure' in mark}\nunittest.main()\n")
+            done = subprocess.run([str(tree / "scripts" / "check.sh"), "--log-dir",
+                                   str(self.logs), "--only", "acceptance"],
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(done.returncode, expected, done.stdout)
 
     def exported_copy(self):
         """This tree's tracked files as a sync to the Linux host exports them: no .git, and a
