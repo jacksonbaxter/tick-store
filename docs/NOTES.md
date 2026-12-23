@@ -9243,6 +9243,40 @@ store with a flipped bit or a cut end is refused with an error that says what is
   `check-ties` still fails on that file, and on no other. `--fast` leaves `check-ties` out for that
   reason, which a comment in `check.sh` gives.
 
+### The fault proof in parallel jobs
+
+2026-12-23. `.github/workflows/proof.yml`, started by hand, splits the fault proof across GitHub's
+hosted runners, and `scripts/proof_shards.py` joins the jobs' records into one. docs/checks.md,
+"The proof in parallel jobs", has the design, the steps, and what a narrowed fault does not show: it
+ran one test file, clean and faulted, not the whole `py-scripts` step.
+
+- **The pilot.** GitHub starts a workflow by hand only once its file is on the default branch, so I
+  ran a copy of it that starts on a push, on a branch of its own, `jb-proof-shards-pilot`, which is
+  not merged. In run 51444224085 a Linux job proved 9 faults and the control in 16.6 minutes and a
+  macOS job proved `crc32c-armv8-last-byte` in 2.5, all as expected, and the join passed. Joining
+  the two downloaded records here, on another Python and another system, gave the same bytes. The
+  record is of the pilot branch's tree, so it is not `results/check-proofs.json`, which this
+  change leaves as it was. A second run, 51448021059, proved four more faults on Linux, one of
+  them of the fuzz build and one of `py-compare`, in 15.1 minutes.
+- **The last fault.** In a scratch clone holding the pilot's joined record as the committed one,
+  `prove_checks.py --only ties-measured-code-changed` gave "baseline True, exit 1, PROVEN" and
+  added its entry to that record.
+- **Shown failing.** The new checks have 25 faults: the split and the join (`shards-*`, `join-*`),
+  the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
+  `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on
+  narrowed faults and the new workflow. Run with `--narrow` on macOS, 24 were PROVEN and the
+  control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test stopped on an error
+  of its own, not on its assertion. I corrected the test, and the second run on
+  GitHub gave PROVEN.
+- **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
+  on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
+  made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".
+- **Patches remade.** `prover-record-other-key-kept` and `render-proofs-unproven-counted-proven`
+  no longer applied after this change. Each is the same fault on the new lines.
+- **Cached bytecode.** Python takes a cached module for its source by size and by time in whole
+  seconds. A narrowed run can be shorter than that, so the prover now drops the cache before each
+  run.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from

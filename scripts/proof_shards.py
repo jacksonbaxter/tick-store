@@ -48,21 +48,22 @@ SHARD_SECONDS = 5400
 MOST_SHARDS = {"linux": 18, "macos": 2}
 
 # Rough seconds of one run of a whole step on a hosted Linux runner, from the CI run 48210919574
-# and the pilot of this workflow. They only balance the shards: no verdict or claim reads them.
+# and this workflow's pilots, 51444224085 and 51448021059. They only balance the shards: no
+# verdict or claim reads them.
 STEP_SECONDS = {"dev-test": 5300, "asan-test": 4200, "tsan-test": 1500, "coverage": 500,
-                "py-scripts": 230, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
+                "py-scripts": 290, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
 FUZZ_RUN_SECONDS = 50
 FILTERED_TEST_SECONDS = 30
 # One run of a test file a fault is narrowed to: the slow ones, and any other.
-FILE_SECONDS = {"tests/scripts/test_render_writeup.py": 29, "tests/scripts/test_check_sh.py": 20,
-                "tests/scripts/test_render_results.py": 20,
-                "tests/scripts/test_check_compare.py": 15,
-                "tests/scripts/test_prove_checks.py": 12, "tests/scripts/test_check_ties.py": 12,
-                "tests/scripts/test_commit_ids.py": 10, "tests/scripts/test_fetch_data.py": 10,
-                "tests/scripts/test_run_bench.py": 8, "tests/scripts/test_fuzz_g3.py": 8}
-OTHER_FILE_SECONDS = 2
+FILE_SECONDS = {"tests/scripts/test_check_sh.py": 52, "tests/scripts/test_render_writeup.py": 36,
+                "tests/scripts/test_render_results.py": 25,
+                "tests/scripts/test_prove_checks.py": 21,
+                "tests/scripts/test_check_compare.py": 19, "tests/scripts/test_check_ties.py": 16,
+                "tests/scripts/test_fetch_data.py": 12, "tests/scripts/test_fuzz_g3.py": 8,
+                "tests/scripts/test_check_results.py": 5, "tests/scripts/test_run_bench.py": 5}
+OTHER_FILE_SECONDS = 3
 OTHER_SECONDS = 5
-REBUILD_SECONDS = 45
+REBUILD_SECONDS = 60
 # The first build of the preset a step needs.
 BUILD_SECONDS = {"dev": 60, "asan": 190, "tsan": 130, "fuzz": 140, "coverage": 0}
 
