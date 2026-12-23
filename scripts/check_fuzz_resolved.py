@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run scripts/check_fuzz.py, unchanged, with each commit id it hands to git resolved first.
 
-    python3 -I scripts/check_fuzz_resolved.py [check_fuzz.py's arguments]
+    python3 -I scripts/check_fuzz_resolved.py [--content-only] [check_fuzz.py's arguments]
 
 check_fuzz.py validates G-3's results file and ties it to the code it judged, by handing git the
 commit the file names: `git cat-file -e <commit>^{commit}`, then `git diff --name-only <commit>`.
@@ -18,6 +18,10 @@ only where the resolver refused (a form of two rows, a row with a false tree), w
 history explains: there check_fuzz.py's exit, that of a file it cannot judge, stands. Every other
 git call goes through unchanged, and what check_fuzz.py prints names the id as the file carries
 it.
+
+--content-only checks what the file says of its own run, and not whether that run is of today's
+code: neither the tie to the commit nor the comparison with today's fuzz/CMakeLists.txt. Only
+`scripts/check.sh --fast` asks for it, through render_results.py.
 
 Standard library only. tests/scripts/test_check_fuzz_resolved.py shows it on repositories of its
 own, a commit merely in the store among them.
@@ -87,17 +91,28 @@ def clear_git_variables():
         os.environ.pop(variable, None)
 
 
-# check_fuzz.py's own git, as it is, which each run wraps and puts back.
-GIT = check_fuzz.git
+# check_fuzz.py's own functions, as they are, which each run replaces and puts back.
+GIT, CHECK_FILE, CHECK_TIE = check_fuzz.git, check_fuzz.check_file, check_fuzz.check_tie
+
+
+def check_content(path, targets):
+    """check_file's problems, less those with today's list of fuzz targets."""
+    return [problem for problem in CHECK_FILE(path, targets)
+            if "fuzz/CMakeLists.txt" not in problem]
 
 
 def main(argv=None):
     clear_git_variables()
+    argv = sys.argv[1:] if argv is None else argv
     check_fuzz.git = resolving(GIT)
+    if "--content-only" in argv:
+        argv = [argument for argument in argv if argument != "--content-only"]
+        check_fuzz.check_file = check_content
+        check_fuzz.check_tie = lambda commit, repo: ([], None, "its content only, not its tie")
     try:
         return check_fuzz.main(argv)
     finally:
-        check_fuzz.git = GIT
+        check_fuzz.git, check_fuzz.check_file, check_fuzz.check_tie = GIT, CHECK_FILE, CHECK_TIE
 
 
 if __name__ == "__main__":

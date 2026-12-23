@@ -426,11 +426,13 @@ class GitVariables(unittest.TestCase):
 
     def stand_in(self, made, seen):
         """A python3 first on PATH, which the hygiene step runs: it makes a repository of its
-        own, as a script test does, and writes down the git variables it was given."""
+        own, as a script test does, and writes down the git variables it was given. The one call
+        with -c is check.sh's lock on its log folder, which is no step."""
         folder = made.parent / f"{made.name}-bin"
         folder.mkdir()
         script = folder / "python3"
         script.write_text(f"""#!/bin/sh
+[ "$2" != -c ] || exit 0
 env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p' > "{seen}"
 git init -q "{made}" &&
 git -C "{made}" config gc.auto 0 &&

@@ -210,6 +210,13 @@ STEPS=$(selected_steps) || exit 2
 
 mkdir -p "$LOG_DIR" "$ROOT/build/tmp" || exit 2
 LOG_DIR=$(cd "$LOG_DIR" && pwd -P) || exit 2
+# One run at a time in a log folder: a second would empty the first one's summary. The lock is on
+# this shell's open file, which no step gets, so it goes when the run ends, however it ends.
+exec 9>"$LOG_DIR/.lock" || exit 2
+if ! python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+    echo "check.sh: another run is using $LOG_DIR. Wait for it, or pass --log-dir." >&2
+    exit 2
+fi
 rm -f "$LOG_DIR"/*.log "$LOG_DIR/summary.tsv"
 # Every tool that wants a scratch file gets it inside the gitignored build folder.
 export TMPDIR=$ROOT/build/tmp
@@ -289,7 +296,10 @@ test_preset() {
 }
 
 # --fast optimises, so that the tests run sooner than in the dev preset's Debug build.
+# The programs are linked anew each time, so that one the build no longer makes is missing from
+# the steps that run it, where an old copy would pass them.
 step_dev_build() {
+    rm -f "$DEV_BUILD"/tools/tick_*
     if [[ $FAST -eq 1 ]]; then
         cmake --preset dev -B "$DEV_BUILD" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             ${CHECK_CMAKE_ARGS:-} && cmake --build "$DEV_BUILD" --parallel "$JOBS"
@@ -317,9 +327,15 @@ step_oracle() {
     python3 -I scripts/check_oracle.py "$DEV_BUILD/tools/tick_roundtrip"
 }
 
-# What the store must do, seen from outside: generated days through the built programs.
+# What the store must do, seen from outside: generated days through the built programs. These
+# tests need nothing a host may lack, so a skipped one, or one expected to fail, fails the step.
 step_acceptance() {
-    TICK_STORE_TOOLS=$DEV_BUILD/tools run_unittests "$1" python3 tests/acceptance/test_*.py
+    TICK_STORE_TOOLS=$DEV_BUILD/tools run_unittests "$1" python3 tests/acceptance/test_*.py ||
+        return 1
+    if grep '^OK (' "$1"; then
+        echo "an acceptance test was skipped or is expected to fail"
+        return 1
+    fi
 }
 
 # The sources this host does not compile, which clang-tidy therefore cannot see: those of
@@ -583,8 +599,13 @@ step_check_ties() {
 }
 # render_results.py exits 3 when every check passed but G-3's file could not be tied to the code
 # it judged, for want of git history: an exported tree, or a shallow clone. That is no pass.
+# --fast leaves that tie out and still compares every page with results/: any change to src/
+# breaks the tie until G-3, hours of fuzzing, runs again, so the everyday check would fail on
+# every such branch. The full run and CI's repo job hold it.
 step_render_check() {
-    python3 -I scripts/render_results.py --check
+    local scope=()
+    [[ $FAST -eq 0 ]] || scope=(--pages-only)
+    python3 -I scripts/render_results.py --check ${scope[@]+"${scope[@]}"}
     local code=$?
     NOTE=$(sed -n 's/^fuzz-g3-[0-9a-f]*\.json: ok, //p' "$1" | head -n 1)
     if [[ $code -eq 3 ]]; then
@@ -644,9 +665,22 @@ for step in $STEPS; do
     if [[ $QUICK -eq 1 ]] && quick_skips "$step"; then
         record "$step" SKIP - 0 "--quick"
     else
-        run_step "$step"
+        run_step "$step" 9>&-
     fi
 done
+
+# The selected steps that did not do what the run needs of them: exactly one result each, and that
+# a PASS, or a skip where --no-skips is off. A step whose result went missing counts as failed.
+unmet_steps() {
+    local step status
+    for step in $STEPS; do
+        status=$(status_of "$step")
+        if [[ $status != PASS && ( $status != SKIP || $NO_SKIPS -eq 1 ) ]]; then
+            printf '%s\n' "$step"
+        fi
+    done
+}
+UNMET=$(unmet_steps)
 
 count() {
     awk -F'\t' -v status="$1" '$2 == status { n++ } END { print n + 0 }' "$SUMMARY"
@@ -665,11 +699,14 @@ count() {
     echo "logs: $LOG_DIR"
     if [[ $FAST -eq 1 ]]; then
         echo
-        awk -F'\t' -v logs="$LOG_DIR" '
-            $2 != "PASS" { print "FAILED: " $1 ($2 == "FAIL" ? ", see " logs "/" $1 ".log" : ", " $5) }
-            $2 != "PASS" { failed++ }
-            END { if (!failed) print "FAST CHECK PASSED" }' "$SUMMARY"
+        for step in $UNMET; do
+            case $(status_of "$step") in
+                BLOCKED) echo "FAILED: $step, $(needs "$step") did not pass" ;;
+                *) echo "FAILED: $step, see $LOG_DIR/$step.log" ;;
+            esac
+        done
+        [[ -n $UNMET ]] || echo "FAST CHECK PASSED"
     fi
 } | tee "$LOG_DIR/summary.txt"
 
-[[ $(count FAIL) -eq 0 && $(count BLOCKED) -eq 0 ]]
+[[ -z $UNMET ]]

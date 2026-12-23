@@ -4,6 +4,7 @@
     python3 -I tests/acceptance/test_queries.py
 """
 
+import collections
 import datetime
 import hashlib
 import json
@@ -37,9 +38,9 @@ def naive_answer(rows, query):
         return {"rows": 1, "answer": [[len(rows), sum(row.shares for row in rows)]]}
     inside = [row for row in rows if query["start_ns"] <= row.ts < query["end_ns"]]
     if query["kind"] == "busiest_locate":
-        counts = {locate: sum(row.locate == locate for row in inside) for locate in range(1, 10)}
-        busiest = max(counts, key=counts.get)
-        return {"locate": busiest if counts[busiest] else 0, "locate_rows": counts[busiest]}
+        counts = collections.Counter(row.locate for row in inside if row.locate != 0)
+        busiest = min(counts, key=lambda locate: (-counts[locate], locate), default=0)
+        return {"locate": busiest, "locate_rows": counts[busiest]}
     if query["locate"] != -1:
         inside = [row for row in inside if row.locate == query["locate"]]
     if query["kind"] == "rows":
@@ -58,10 +59,11 @@ def random_queries(rng, rows):
     """Every kind of query, over windows from empty to the whole day, that start and end at,
     just before or just after a message."""
     queries = [{"kind": "column_sum"}]
+    locates = sorted({row.locate for row in rows}) + [1]
     for _ in range(60):
         start, end = sorted(rng.choice(rows).ts + rng.randint(-1, 1) for _ in range(2))
         window = {"start_ns": max(start, 0), "end_ns": max(end, 0)}
-        locate = rng.randint(1, 10)
+        locate = rng.choice(locates)
         queries += [{"kind": "rows", "locate": -1, **window},
                     {"kind": "rows", "locate": locate, **window},
                     {"kind": "minute_aggregate", "locate": locate, **window},
@@ -71,13 +73,15 @@ def random_queries(rng, rows):
 
 class Queries(unittest.TestCase):
     def test_answers_equal_a_naive_calculation(self):
-        # The odd seeds' days hold malformed messages, which queries read by another path.
+        # The odd seeds' days hold malformed messages and ones past the most a query can report,
+        # LIMIT_32 and LIMIT_64. Such an order is missing from its stock's rows and minutes, and
+        # counts as 0 shares in the sum: a limit of the queries, which this test holds them to.
         for seed in range(1, 5):
             with self.subTest(seed=seed), tempfile.TemporaryDirectory() as folder:
                 print(f"seed {seed}")
                 rng = random.Random(seed)
                 source, store = Path(folder, "day.itch"), Path(folder, "day.tsc")
-                messages, rows = make_day(seed, 20_000, malformed=seed % 2)
+                messages, rows = make_day(seed, 20_000, odd=seed % 2)
                 source.write_bytes(b"".join(map(frame, messages)))
                 ingest(source, store, segment_records=rng.randint(4_000, 9_000))
 
