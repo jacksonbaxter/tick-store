@@ -23,7 +23,7 @@ class RoundTrip(unittest.TestCase):
                 print(f"seed {seed}")
                 rng = random.Random(seed)
                 source, store = Path(folder, "day.itch"), Path(folder, "day.tsc")
-                messages, _ = make_day(seed, rng.randint(1, 20_000), malformed=5)
+                messages, _ = make_day(seed, rng.randint(1, 20_000), odd=5)
                 # The last message is cut short, as in a download that stopped.
                 stream = b"".join(map(frame, messages)) + frame(messages[0])[:-1]
                 source.write_bytes(stream)
