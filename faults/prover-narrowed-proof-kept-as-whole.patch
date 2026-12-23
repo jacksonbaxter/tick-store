@@ -1,0 +1,14 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 42c9ed4..976b26b 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4239,8 +4239,7 @@ def main(argv=None):
+     for fault in chosen:
+         known = entries.get(fault.id)
+         # A narrowed proof stands only where a narrowed one is asked for.
+-        current = (known is not None and known.get("fingerprint") == fingerprint(fault)
+-                   and (args.narrow or not known.get("narrowed_to")))
++        current = (known is not None and known.get("fingerprint") == fingerprint(fault))
+         if current and is_proven(known) and not args.force:
+             print(f"{fault.id}: already {known['verdict']} at content key {short_key(key)}, "
+                   f"source commit {commit}", flush=True)

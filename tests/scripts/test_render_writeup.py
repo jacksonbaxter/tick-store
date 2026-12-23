@@ -2185,7 +2185,7 @@ class Prover(Tree):
             "what": "the prover's record", "files": {"any": "results/check-proofs.json"},
             "exception": {"why": "a run of its own", "says": "the prover's record",
                           "no_commit": True}}
-        for count in ("listed", "covered", "proven", "controls_passed"):
+        for count in ("listed", "covered", "proven", "narrowed", "controls_passed"):
             self.figures["figures"][f"proofs_{count}"] = {
                 "what": f"the prover's {count}", "kind": "proofs", "host": "any",
                 "value": {"prover": {"source": "scripts/prove_checks.py", "count": count}},
@@ -2195,26 +2195,36 @@ class Prover(Tree):
         del self.figures["figures"]["proofs_controls_passed"]["format"]
         self.save()
         self.insert("Of {{proofs_listed}} faults the record covers {{proofs_covered}}, "
-                    "{{proofs_proven}} proven, and {{proofs_controls_passed}}.")
+                    "{{proofs_proven}} proven, {{proofs_narrowed}} on a test file, and "
+                    "{{proofs_controls_passed}}.")
 
-    def record(self, entries):
+    def record(self, entries, narrowed=()):
         self.write("results/check-proofs.json", json.dumps(
-            {"faults": [{"fault_id": name, "verdict": verdict} for name, verdict in entries]}))
+            {"faults": [{"fault_id": name, "verdict": verdict,
+                         "narrowed_to": "tests/scripts/test_x.py" if name in narrowed else None}
+                        for name, verdict in entries]}))
 
     def test_the_counts(self):
-        self.assertIn("Of 3 faults the record covers 2, 1 proven, and its control passed.",
+        self.assertIn("Of 3 faults the record covers 2, 1 proven, 0 on a test file, and its control passed.",
                       self.renders())
 
     def test_a_control_caught(self):
         self.record([("a-fault", "PROVEN"), ("control", "PROVEN")])
-        self.assertIn("Of 3 faults the record covers 1, 1 proven, and its control failed.",
+        self.assertIn("Of 3 faults the record covers 1, 1 proven, 0 on a test file, and its "
+                      "control failed.",
                       self.renders())
 
     def test_a_record_of_faults_no_longer_listed(self):
         # The record covers what it covers of the list as it stands.
         self.record([("gone", "PROVEN"), ("a-fault", "PROVEN"), ("control", "UNDETECTED")])
-        self.assertIn("Of 3 faults the record covers 1, 1 proven, and its control passed.",
+        self.assertIn("Of 3 faults the record covers 1, 1 proven, 0 on a test file, and its "
+                      "control passed.",
                       self.renders())
+
+    def test_the_faults_that_ran_one_test_file_are_counted(self):
+        self.record([("gone", "PROVEN"), ("a-fault", "PROVEN"), ("b-fault", "PROVEN"),
+                     ("control", "UNDETECTED")], narrowed=("gone", "a-fault"))
+        self.assertIn("covers 2, 2 proven, 1 on a test file, and", self.renders())
 
     def test_a_record_with_no_control(self):
         self.record([("a-fault", "PROVEN")])

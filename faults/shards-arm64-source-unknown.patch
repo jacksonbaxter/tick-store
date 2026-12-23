@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 5c991fe..4f81e63 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -40,7 +40,7 @@ import prove_checks  # noqa: E402
+ PROVER = Path(__file__).resolve().parent / "prove_checks.py"
+ RUNNERS = {"linux": "ubuntu-24.04", "macos": "macos-15"}
+ # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
+-ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp", "src/store/crc32c_armv8.cpp"}
++ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp"}
+ 
+ # A shard is filled to about this long, or to the length of its one fault if that is longer.
+ SHARD_SECONDS = 5400

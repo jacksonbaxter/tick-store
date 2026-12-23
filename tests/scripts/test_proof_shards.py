@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Tests for scripts/proof_shards.py. Run with:
+
+    python3 -I tests/scripts/test_proof_shards.py
+
+A fault the split drops, or a record the joiner should have refused, would leave a hole in the
+proof that no job reports. So the split is held to every listed fault, once each, and the joiner
+is given each way a shard's record can be wrong, one at a time, beside one that is right.
+"""
+
+import contextlib
+import copy
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRATCH_ROOT = REPO_ROOT / "build" / "test_proof_shards"
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import proof_shards as shards  # noqa: E402
+import prove_checks as prove  # noqa: E402
+
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "proof.yml"
+KEY = "sha256:" + "a" * 64
+CLEAN = {"platform": "Linux x86_64", "compiler": "a compiler", "ci_run": "1", "shard": "linux-01"}
+
+WHOLE = prove.Fault("whole", "py-scripts", "an example", 1, "a line of no one test")
+NARROW = prove.Fault("narrow", "py-scripts", "an example", 1,
+                     "FAIL: test_every_listed_fault_is_in_one_shard (__main__.Split")
+CONTROL = prove.Fault("control", "render-check", "an example", 0, "", control=True)
+FAULTS = (WHOLE, NARROW, CONTROL)
+FINGERPRINTS = {fault.id: f"print-{fault.id}" for fault in FAULTS}
+
+
+class Split(unittest.TestCase):
+    def test_every_listed_fault_is_in_one_shard(self):
+        placed = [fault for ids in shards.split(shards.chosen_faults(None)).values()
+                  for fault in ids]
+        self.assertEqual(sorted(placed), sorted({fault.id for fault in prove.FAULTS}
+                                                - set(prove.LEFT_FOR_LAST)))
+
+    def test_only_what_is_left_for_last_is_left_out(self):
+        # Written out here, apart from the prover's list, so a fault added to it fails a test.
+        self.assertEqual(prove.LEFT_FOR_LAST, ("ties-measured-code-changed",))
+        self.assertEqual(shards.split(shards.chosen_faults("ties-measured-code-changed")),
+                         {"linux-01": ["ties-measured-code-changed"]})
+
+    def test_the_split_is_the_same_each_time_and_for_a_list_in_any_order(self):
+        faults = shards.chosen_faults(None)
+        first = shards.split(faults)
+        self.assertEqual(shards.split(faults), first)
+        self.assertEqual({name: sorted(ids) for name, ids in shards.split(faults[::-1]).items()},
+                         {name: sorted(ids) for name, ids in first.items()})
+
+    def test_an_arm64_fault_goes_to_macos_and_no_other_does(self):
+        # Every patch to a source only arm64 compiles, found here by the patches' own headers.
+        arm64 = {patch.stem for patch in prove.FAULTS_DIR.glob("*.patch")
+                 if re.search(r"^diff --git a/src/\S*(neon|armv8)", patch.read_text(), re.M)}
+        self.assertEqual(len(arm64), 6)
+        placed = {fault for name, ids in shards.split(shards.chosen_faults(None)).items()
+                  if name.startswith("macos") for fault in ids}
+        self.assertEqual(placed, arm64)
+
+    def test_no_shard_is_much_longer_than_the_longest_fault_needs(self):
+        by_id = {fault.id: fault for fault in prove.FAULTS}
+        split = shards.split(shards.chosen_faults(None))
+        longest = max(shards.seconds_of(fault) + sum(shards.setups_of(fault).values())
+                      for fault in by_id.values())
+        for name, ids in split.items():
+            (shard,) = shards.fill([by_id[fault] for fault in ids], 1)
+            self.assertLessEqual(shard["seconds"], max(longest, shards.SHARD_SECONDS), name)
+        self.assertLessEqual(sum(shards.MOST_SHARDS.values()), 20)
+        self.assertLessEqual(shards.MOST_SHARDS["macos"], 5)
+
+    def test_an_unknown_fault_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "unknown faults: .'no-such-fault'"):
+            shards.chosen_faults("no-such-fault")
+
+
+def entry_of(fault, **changes):
+    entry = {"fault_id": fault.id, "check": fault.check, "fingerprint": FINGERPRINTS[fault.id],
+             "expected_exit": fault.expected_exit, "expected_string": fault.expected_string,
+             "narrowed_to": "tests/scripts/test_proof_shards.py" if fault is NARROW else None,
+             "actual_exit": fault.expected_exit, "matched_string": fault.expected_string or None,
+             "baseline_passed": True, "verdict": "UNDETECTED" if fault.control else "PROVEN",
+             **({"control": True} if fault.control else {}), **CLEAN}
+    entry.update(changes)
+    return {name: value for name, value in entry.items() if value != "dropped"}
+
+
+def record_of(*entries, **changes):
+    document = {"schema": prove.SCHEMA, "content_key": KEY,
+                "whole_step_clean": [{"check": "py-scripts", "passed": True, **CLEAN}],
+                "faults": list(entries)}
+    document.update(changes)
+    return document
+
+
+class Join(unittest.TestCase):
+    def join(self, *documents):
+        return shards.join([(f"{index}.json", document) for index, document in
+                            enumerate(documents)], FAULTS, KEY, FINGERPRINTS)
+
+    def assert_refused(self, said, *documents):
+        _, _, problems = self.join(*documents)
+        self.assertTrue(any(said in problem for problem in problems), problems)
+
+    def test_shards_that_prove_every_fault_are_joined(self):
+        other = dict(CLEAN, platform="Darwin arm64", ci_run="2", shard="macos-01")
+        whole = entry_of(WHOLE, **other)
+        entries, clean, problems = self.join(record_of(entry_of(NARROW), entry_of(CONTROL)),
+                                             record_of(whole, whole_step_clean=[]))
+        self.assertEqual(problems, [])
+        self.assertEqual(set(entries), {"whole", "narrow", "control"})
+        # Each keeps where it was made.
+        self.assertEqual(entries["whole"], whole)
+        self.assertEqual(entries["narrow"]["ci_run"], "1")
+        self.assertEqual(clean, [{"check": "py-scripts", "passed": True, **CLEAN}])
+
+    def test_another_content_key_is_refused(self):
+        self.assert_refused("made at content key", record_of(
+            *map(entry_of, FAULTS), content_key="sha256:" + "b" * 64))
+
+    def test_another_schema_is_refused(self):
+        self.assert_refused("not a record of the schema", record_of(
+            *map(entry_of, FAULTS), schema="tick-store-check-proofs-2"))
+
+    def test_a_stale_fingerprint_is_refused(self):
+        self.assert_refused("whole: its fingerprint is 'old'", record_of(
+            entry_of(WHOLE, fingerprint="old"), entry_of(NARROW), entry_of(CONTROL)))
+
+    def test_a_fault_in_two_records_is_refused(self):
+        self.assert_refused("whole is in more than one place", record_of(*map(entry_of, FAULTS)),
+                            record_of(entry_of(WHOLE)))
+
+    def test_a_missing_fault_is_refused(self):
+        self.assert_refused("1 faults have no entry: whole",
+                            record_of(entry_of(NARROW), entry_of(CONTROL)))
+
+    def test_a_fault_not_asked_for_is_refused(self):
+        self.assert_refused("'gone' is not a fault asked for", record_of(
+            *map(entry_of, FAULTS), entry_of(WHOLE, fault_id="gone")))
+
+    def test_an_unproven_fault_is_refused_whatever_its_verdict_says(self):
+        for change in ({"verdict": "UNDETECTED"}, {"verdict": "WRONG REASON: x"},
+                       {"baseline_passed": False}, {"actual_exit": 0}, {"matched_string": None},
+                       {"control": True, "verdict": "UNDETECTED"}):
+            with self.subTest(change=change):
+                self.assert_refused("whole: not proven", record_of(
+                    entry_of(WHOLE, **change), entry_of(NARROW), entry_of(CONTROL)))
+        self.assert_refused("control: not proven", record_of(
+            entry_of(WHOLE), entry_of(NARROW), entry_of(CONTROL, verdict="CONTROL FAILED")))
+
+    def test_an_entry_that_expected_something_else_is_refused(self):
+        for field, value in (("expected_string", "a"), ("expected_exit", 2), ("check", "hygiene")):
+            with self.subTest(field=field):
+                self.assert_refused(f"whole: its {field} is", record_of(
+                    entry_of(WHOLE, **{field: value}), entry_of(NARROW), entry_of(CONTROL)))
+
+    def test_an_entry_that_does_not_say_where_it_was_made_is_refused(self):
+        for field in CLEAN:
+            with self.subTest(field=field):
+                self.assert_refused("whole: it does not say on what platform", record_of(
+                    entry_of(WHOLE, **{field: "dropped"}), entry_of(NARROW), entry_of(CONTROL)))
+
+    def test_a_narrowed_fault_needs_the_whole_steps_clean_run_in_its_shard(self):
+        said = "narrow: it was narrowed, and its record has no clean run of the whole step"
+        run = {"check": "py-scripts", "passed": True, **CLEAN}
+        for clean in ([], [dict(run, passed=False)], [dict(run, shard="linux-02")],
+                      [dict(run, ci_run="2")], [dict(run, check="hygiene")]):
+            with self.subTest(clean=clean):
+                self.assert_refused(said, record_of(*map(entry_of, FAULTS),
+                                                    whole_step_clean=clean))
+
+    def test_a_fault_narrowed_to_another_file_or_silently_is_refused(self):
+        self.assert_refused("narrow: it was narrowed to 'tests/x.py'", record_of(
+            entry_of(WHOLE), entry_of(NARROW, narrowed_to="tests/x.py"), entry_of(CONTROL)))
+        self.assert_refused("whole: it was narrowed to", record_of(
+            entry_of(WHOLE, narrowed_to="tests/x.py"), entry_of(NARROW), entry_of(CONTROL)))
+        self.assert_refused("narrow: it does not say whether it ran the whole step", record_of(
+            entry_of(WHOLE), entry_of(NARROW, narrowed_to="dropped"), entry_of(CONTROL)))
+
+
+class JoinFiles(unittest.TestCase):
+    """The joiner as the workflow runs it: exit code, and what is written."""
+
+    def setUp(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.output = self.root / "check-proofs.json"
+        printed = subprocess.CompletedProcess([], 0, json.dumps(FINGERPRINTS), "")
+        for patch in (unittest.mock.patch.multiple(
+                          prove, FAULTS=FAULTS, OUTPUT=self.output, LEFT_FOR_LAST=("whole",),
+                          content_key=lambda: KEY, source_commit=lambda: "0123456789ab"),
+                      unittest.mock.patch.object(shards, "run_prover",
+                                                 lambda *a, **k: printed)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def join(self, *documents, only=None, output=None):
+        paths = []
+        for index, document in enumerate(documents):
+            paths.append(self.root / f"{index}.json")
+            paths[-1].write_text(json.dumps(document), encoding="utf-8")
+        self.said = io.StringIO()
+        with contextlib.redirect_stderr(self.said), contextlib.redirect_stdout(self.said):
+            return shards.join_files(paths, output or self.output, only)
+
+    def test_a_refusal_exits_1_and_writes_nothing(self):
+        self.assertEqual(self.join(record_of(entry_of(CONTROL))), 1)
+        self.assertIn("1 faults have no entry: narrow", self.said.getvalue())
+        self.assertFalse(self.output.exists())
+
+    def test_the_last_fault_is_named_until_a_second_join_adds_it(self):
+        self.assertEqual(self.join(record_of(entry_of(NARROW), entry_of(CONTROL))), 0)
+        joined = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(joined["left_for_last"], ["whole"])
+        self.assertIn("1 of these 2 runs did not run the whole step", joined["statement"])
+        last = record_of(entry_of(WHOLE, ci_run="2"), whole_step_clean=[])
+        self.assertEqual(self.join(copy.deepcopy(joined), last), 0, self.said.getvalue())
+        joined = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual([entry["ci_run"] for entry in joined["faults"]], ["2", "1", "1"])
+        self.assertEqual(joined["left_for_last"], [])
+
+    def test_some_faults_alone_never_become_the_committed_record(self):
+        document = record_of(entry_of(NARROW))
+        with self.assertRaisesRegex(SystemExit, "some faults alone are not the proof"):
+            self.join(document, only="narrow")
+        self.assertEqual(self.join(document, only="narrow", output=self.root / "some.json"), 0)
+
+
+class Workflow(unittest.TestCase):
+    """The workflow file read as text, since the standard library has no YAML parser."""
+
+    TEXT = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_it_starts_only_by_hand_with_no_secret_and_read_only(self):
+        head = self.TEXT[self.TEXT.index("\non:\n"):self.TEXT.index("\njobs:\n")]
+        triggers = head[len("\non:\n"):head.index("\npermissions:")]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("\npermissions:\n  contents: read\n\n", head)
+        self.assertEqual(self.TEXT.count("permissions:"), 1)
+        self.assertNotIn("secrets", self.TEXT)
+
+    def test_its_jobs_stay_within_the_limits(self):
+        self.assertIn("max-parallel: 20\n", self.TEXT)
+        for minutes in re.findall(r"timeout-minutes: (\d+)", self.TEXT):
+            self.assertLessEqual(int(minutes), 300)
+        self.assertEqual(self.TEXT.count("runs-on:"), self.TEXT.count("timeout-minutes:"))
+
+
+if __name__ == "__main__":
+    unittest.main()

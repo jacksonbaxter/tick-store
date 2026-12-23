@@ -1,0 +1,155 @@
+# The fault proof of scripts/prove_checks.py, in parallel jobs. It is long, about three hours, so
+# it starts only by hand, never on a push:
+#
+#     gh workflow run proof.yml --ref <branch>
+#     gh workflow run proof.yml --ref <branch> -f only=<fault id>,<fault id>
+#
+# GitHub starts a workflow by hand only once its file is on the default branch.
+#
+# scripts/proof_shards.py splits the faults, and joins the shards' records into one, which it
+# refuses to do unless every fault is proven at this commit's content key. A shard narrows each
+# fault of py-scripts that names one test to that test's file, once the whole step has passed
+# clean in that job, and the record says which faults ran so. Nothing here writes to the
+# repository: the joined record is the artifact check-proofs, to be committed as
+# results/check-proofs.json. docs/checks.md, "The proof in parallel jobs", has the steps.
+
+name: Fault proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Fault ids, comma-separated. Empty for every fault but the one left for last.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ONLY: ${{ inputs.only }}
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Split the faults
+        id: split
+        run: |
+          matrix=$(python -I scripts/proof_shards.py plan --only "$ONLY")
+          echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
+
+  shard:
+    name: ${{ matrix.shard }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    # The longest shard is one fault of the whole dev-test step, about three hours.
+    timeout-minutes: 270
+    strategy:
+      fail-fast: false
+      # What GitHub gives one account. proof_shards.py makes at most 2 macOS shards.
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      # The whole history, as in ci.yml: the steps that tie a results file to its commit read it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Make the comparison's Python environment, for py-compare
+        if: matrix.venv
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r compare/requirements.lock
+
+      # Configuring for clang-tidy fetches every pinned source the prover copies into its clone.
+      - name: Fetch the pinned sources
+        run: scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp
+
+      - name: Prove this shard's faults
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python -I scripts/proof_shards.py run "$SHARD" --only "$ONLY" \
+            --record "build/shard/$SHARD.json" --raw-logs build/shard-logs
+
+      - name: Keep the shard's record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-${{ matrix.shard }}
+          path: build/shard/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Keep the logs of a shard that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.shard }}
+          path: build/shard-logs/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
+  # Runs after a failed shard too, to list everything that stands between the shards and a record.
+  join:
+    name: join
+    needs: [plan, shard]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-*
+          path: build/shards
+          merge-multiple: true
+
+      - name: Join the shards' records
+        run: |
+          python -I scripts/proof_shards.py join build/shards/*.json --only "$ONLY" \
+            --output build/joined/check-proofs.json
+
+      - name: Keep the joined record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.only == '' && 'check-proofs' || 'check-proofs-of-some-faults' }}
+          path: build/joined/check-proofs.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

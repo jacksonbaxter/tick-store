@@ -2,6 +2,7 @@
 """Show every check failing on an injected fault. A check that cannot fail proves nothing.
 
     python3 -I scripts/prove_checks.py [--force] [--only id,id] [--raw-logs DIR]
+                                       [--narrow] [--record FILE] [--shard NAME]
     python3 -I scripts/prove_checks.py --list | --key | --fingerprints
 
 Each fault in FAULTS names one step of scripts/check.sh and a patch in faults/ or a mutation
@@ -35,6 +36,19 @@ The record also names source_commit, the last commit that changed a keyed file, 
 Raw logs go to --raw-logs or CHECK_PROOF_LOGS, by default build/fault-proofs/logs. The
 toolchain comes from the environment.
 
+With --narrow, a fault of the py-scripts step whose expected string names one test runs, clean
+and faulted alike, only the test file that holds the test, by check.sh's --py-files, not the
+whole step. That file's failure is the whole step's: the step runs each of its files in a process
+of its own, writes each one's output to its log, and fails with the same exit code when any fails.
+Nothing else about the verdict changes. Before the first such fault, the whole step must pass on
+the clean tree, once per run of this script; where it does not, none of them is proven. Each entry
+says in narrowed_to which file it ran, or null for the whole step, and the record holds the clean
+runs of the whole step in whole_step_clean.
+
+Each entry says where it was made: its platform, compiler, GitHub Actions run id or null, and
+shard or null. --record writes the record elsewhere, and --shard names the part of the proof this
+run is; scripts/proof_shards.py splits the proof into such parts and joins their records.
+
 Three options print and exit 0, proving nothing and with no need of a clean tree: --list, each
 fault's id on a line; --key, one line "sha256:<64 hex digits> <12 hex digits>", the content key
 of HEAD's tree and the source commit; --fingerprints, one JSON object of each listed fault's id,
@@ -45,6 +59,7 @@ Standard library only.
 """
 
 import argparse
+import ast
 import copy
 import functools
 import hashlib
@@ -52,9 +67,11 @@ import inspect
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import time
 import types
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,7 +81,7 @@ FAULTS_DIR = REPO_ROOT / "faults"
 WORK = REPO_ROOT / "build" / "fault-proofs"
 TREE = WORK / "tree"
 OUTPUT = REPO_ROOT / "results" / "check-proofs.json"
-SCHEMA = "tick-store-check-proofs-2"
+SCHEMA = "tick-store-check-proofs-3"
 # What the content key leaves out, as git pathspecs: each fault's fingerprint holds what of it
 # made the fault's verdict.
 NOT_CODE = (":(exclude)results/check-proofs.json", ":(exclude)results/coverage.json",
@@ -84,6 +101,12 @@ EXIT_RENDER_REFUSED = 2
 TIDY_ONE_FILE = ("--tidy-files", "src/itch/frame.cpp")
 STORE_CORRUPT = ("--test-regex", "ItchStoreCorrupt")
 QUERY_CORRUPT = ("--test-regex", "ItchQueryCorrupt")
+
+# The step --narrow runs one test file of, and the files the step runs, as check.sh lists them.
+NARROWED_STEP = "py-scripts"
+NARROWED_STEP_FILES = ("tests/scripts/test_*.py", "tests/compare/test_guard.py")
+# Proven after the rest: the step passes only on a tree whose committed record is of its key.
+LEFT_FOR_LAST = ("ties-measured-code-changed",)
 
 
 def edit_json(path, change):
@@ -549,6 +572,13 @@ def headline_without_a_miss():
 def break_workflow():
     edit_text(".github/workflows/ci.yml", "runs-on: ${{ matrix.host.runner }}",
               "runs-on: ${{ matrix.host.no_such_key }}")
+
+
+def break_proof_workflow():
+    """An expression names a context that does not exist, since the shards' matrix is made at run
+    time and actionlint cannot tell its keys."""
+    edit_text(".github/workflows/proof.yml", "SHARD: ${{ matrix.shard }}",
+              "SHARD: ${{ no_such_runner.shard }}")
 
 
 def inject_home_path():
@@ -3573,6 +3603,115 @@ FAULTS = (
     Fault("acceptance-cut-store-exits-0", "acceptance", "tick_query exits 0 after a store it "
           "could not open", CHECK_FAILED,
           "FAIL: test_a_cut_end_is_refused (__main__.DamagedStore"),
+    # The proof in parallel jobs: its split, its join, and faults run on one test file.
+    Fault("shards-fault-in-no-shard", "py-scripts",
+          "proof_shards.py drops a host's first shard where it has more than one, so its faults "
+          "are in none",
+          CHECK_FAILED,
+          "FAIL: test_every_listed_fault_is_in_one_shard (__main__.Split"),
+    Fault("shards-arm64-source-unknown", "py-scripts",
+          "proof_shards.py sends a fault in the ARMv8 CRC32C kernel to Linux, whose build leaves "
+          "that file out",
+          CHECK_FAILED,
+          "FAIL: test_an_arm64_fault_goes_to_macos_and_no_other_does (__main__.Split"),
+    Fault("shards-unbalanced", "py-scripts",
+          "proof_shards.py puts every fault of a host in one shard, past the length a job may run",
+          CHECK_FAILED,
+          "FAIL: test_no_shard_is_much_longer_than_the_longest_fault_needs (__main__.Split"),
+    Fault("join-other-key-taken", "py-scripts",
+          "proof_shards.py joins a record made at another content key",
+          CHECK_FAILED,
+          "FAIL: test_another_content_key_is_refused (__main__.Join"),
+    Fault("join-stale-fingerprint-taken", "py-scripts",
+          "proof_shards.py joins an entry whose fingerprint is not the fault's now",
+          CHECK_FAILED,
+          "FAIL: test_a_stale_fingerprint_is_refused (__main__.Join"),
+    Fault("join-duplicate-taken", "py-scripts",
+          "proof_shards.py takes the later of two entries of one fault without a word",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_in_two_records_is_refused (__main__.Join"),
+    Fault("join-missing-fault-taken", "py-scripts",
+          "proof_shards.py joins shards that leave a listed fault without an entry",
+          CHECK_FAILED,
+          "FAIL: test_a_missing_fault_is_refused (__main__.Join"),
+    Fault("join-verdict-word-believed", "py-scripts",
+          "proof_shards.py takes an entry's word PROVEN without its baseline, exit code and "
+          "matched string",
+          CHECK_FAILED,
+          "FAIL: test_an_unproven_fault_is_refused_whatever_its_verdict_says (__main__.Join"),
+    Fault("join-place-unsaid-taken", "py-scripts",
+          "proof_shards.py joins an entry that does not name its compiler, CI run or shard",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_that_does_not_say_where_it_was_made_is_refused (__main__.Join"),
+    Fault("join-narrowed-with-no-clean-run-taken", "py-scripts",
+          "proof_shards.py joins a narrowed entry on another shard's clean run of the whole step",
+          CHECK_FAILED,
+          "FAIL: test_a_narrowed_fault_needs_the_whole_steps_clean_run_in_its_shard "
+          "(__main__.Join"),
+    Fault("join-narrowed-to-any-file-taken", "py-scripts",
+          "proof_shards.py joins an entry narrowed to a file that does not hold its fault's test",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_narrowed_to_another_file_or_silently_is_refused (__main__.Join"),
+    Fault("join-refusal-still-written", "py-scripts",
+          "proof_shards.py writes the joined record after listing why it must not",
+          CHECK_FAILED,
+          "FAIL: test_a_refusal_exits_1_and_writes_nothing (__main__.JoinFiles"),
+    Fault("join-some-faults-over-the-record", "py-scripts",
+          "proof_shards.py writes the join of a few named faults over the committed record",
+          CHECK_FAILED,
+          "FAIL: test_some_faults_alone_never_become_the_committed_record (__main__.JoinFiles"),
+    Fault("prover-narrows-before-the-whole-step", "py-scripts",
+          "the prover proves a fault on one test file though the whole step has not passed on "
+          "the clean tree",
+          CHECK_FAILED,
+          "FAIL: test_nothing_is_narrowed_before_the_whole_step_passed_clean (__main__.Narrowing"),
+    Fault("prover-failed-whole-step-ignored", "py-scripts",
+          "the prover narrows faults, and records a clean run, after the whole step failed on "
+          "the clean tree",
+          CHECK_FAILED,
+          "FAIL: test_no_narrowed_fault_is_proven_where_the_whole_step_fails_clean "
+          "(__main__.Narrowing"),
+    Fault("prover-narrowing-not-in-the-entry", "py-scripts",
+          "the prover records a fault that ran one test file as one that ran the whole step",
+          CHECK_FAILED,
+          "FAIL: test_both_runs_are_of_the_one_file_and_the_entry_says_so (__main__.Narrowing"),
+    Fault("prover-narrowing-not-in-the-statement", "py-scripts",
+          "the record's statement is silent on its narrowed faults unless every one is",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("prover-narrowed-proof-kept-as-whole", "py-scripts",
+          "a run of the prover without --narrow keeps a stored proof made on one test file",
+          CHECK_FAILED,
+          "FAIL: test_a_narrowed_proof_is_kept_only_where_a_narrowed_one_is_asked_for "
+          "(__main__.Narrowing"),
+    Fault("prover-bytecode-kept", "py-scripts",
+          "the prover leaves Python's cached bytecode between runs, which can stand for a source "
+          "of the same size changed in the same second",
+          CHECK_FAILED,
+          "FAIL: test_cached_bytecode_is_dropped_before_each_run (__main__.Narrowing"),
+    Fault("check-sh-py-files-unknown-dropped", "py-scripts",
+          "check.sh passes py-scripts when --py-files names a file the step does not run",
+          CHECK_FAILED,
+          "FAIL: test_py_files_refuses_a_file_the_step_does_not_run (__main__.CheckScript"),
+    Fault("check-sh-py-files-unsaid", "py-scripts",
+          "check.sh's summary does not say that py-scripts ran only the files --py-files names",
+          CHECK_FAILED,
+          "FAIL: test_py_files_runs_only_the_named_files_and_says_so (__main__.CheckScript"),
+    Fault("render-narrowed-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some faults ran one test file, "
+          "not the whole step",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
+    Fault("writeup-narrowed-runs-uncounted", "py-scripts",
+          "render_writeup.py counts no fault of the record as run on one test file",
+          CHECK_FAILED,
+          "FAIL: test_the_faults_that_ran_one_test_file_are_counted (__main__.Prover"),
+    Fault("proof-workflow-starts-on-push", "py-scripts",
+          "the proof's workflow starts on every push, not only by hand",
+          CHECK_FAILED,
+          "FAIL: test_it_starts_only_by_hand_with_no_secret_and_read_only (__main__.Workflow"),
+    Fault("actionlint-broken-proof-workflow", "actionlint", "the proof's workflow names a matrix "
+          "key that does not exist", CHECK_FAILED, "no_such_runner", break_proof_workflow),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
@@ -3811,6 +3950,13 @@ def clean_tree():
     git_in(TREE, "clean", "--quiet", "-fd")
 
 
+def drop_bytecode():
+    """Python takes a cached module for its source by the source's size and its time in whole
+    seconds. One test file can run in under a second, so a fault of the same size could be read
+    as the clean module, or the clean module as the fault."""
+    git_in(TREE, "clean", "--quiet", "-fdx", "--", ":(glob)**/__pycache__/**")
+
+
 def check_environment():
     tools = REPO_ROOT / ".tools"
     env = dict(os.environ, CHECK_CMAKE_ARGS="-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
@@ -3840,6 +3986,7 @@ def read_summary(folder):
 
 
 def run_check(fault, arguments, label, raw_folder):
+    drop_bytecode()
     logs = WORK / "check-logs"
     only = fault.check + (f",{fault.later_step}" if fault.later_step else "")
     command = [str(TREE / "scripts" / "check.sh"), "--log-dir", str(logs), "--only", only,
@@ -3897,8 +4044,51 @@ def judge(fault, result):
     return "PROVEN"
 
 
-def prove(fault, raw_root):
+STEP_TESTS = []
+
+
+def step_tests():
+    """(test, class, file) of each method of a class the narrowed step's files define, read as
+    Python parses them, once. A cache by decorator would leave this code out of code_of."""
+    if STEP_TESTS:
+        return STEP_TESTS
+    for pattern in NARROWED_STEP_FILES:
+        for path in sorted(REPO_ROOT.glob(pattern)):
+            for item in ast.parse(path.read_text(encoding="utf-8")).body:
+                if isinstance(item, ast.ClassDef):
+                    STEP_TESTS.extend(
+                        (method.name, item.name, path.relative_to(REPO_ROOT).as_posix())
+                        for method in item.body if isinstance(method, ast.FunctionDef))
+    return STEP_TESTS
+
+
+def narrowed_file(fault):
+    """The one test file --narrow runs for a fault, or None where the whole step must run: a fault
+    of another step, one with arguments or a later step of its own, one that must pass, and one
+    whose expected string does not name one test, as unittest heads its failure, in one file."""
+    if (fault.check != NARROWED_STEP or fault.arguments or fault.fault_arguments
+            or fault.later_step or fault.tolerated or fault.control):
+        return None
+    named = re.match(r"(?:FAIL|ERROR): (test_\w+) \(__main__\.(\w+)", fault.expected_string)
+    if named is None:
+        return None
+    test, test_class = named.groups()
+    files = {path for name, owner, path in step_tests()
+             if name == test and owner.startswith(test_class)}
+    return files.pop() if len(files) == 1 else None
+
+
+def whole_step_passes(raw_root):
+    """Whether the narrowed step, whole, passes on the clean tree."""
+    clean_tree()
+    step = Fault(NARROWED_STEP, NARROWED_STEP, "the whole step on the clean tree", 0, "")
+    result = run_check(step, (), "clean", raw_root / "whole-step")
+    return result.script_exit == 0 and result.status == "PASS"
+
+
+def prove(fault, raw_root, narrowed_to=None, may_narrow=False):
     raw_folder = raw_root / fault.id
+    arguments = fault.arguments + (("--py-files", narrowed_to) if narrowed_to else ())
     entry = {
         "fault_id": fault.id,
         "check": fault.check,
@@ -3907,13 +4097,17 @@ def prove(fault, raw_root):
         "fingerprint": fingerprint(fault),
         "expected_exit": fault.expected_exit,
         "expected_string": fault.expected_string,
+        "narrowed_to": narrowed_to,
         "actual_exit": None,
         "matched_string": None,
         "baseline_passed": False,
         "verdict": "NOT RUN",
     }
+    if narrowed_to and not may_narrow:
+        entry["verdict"] = "WHOLE STEP NOT CLEAN"
+        return entry
     clean_tree()
-    baseline = run_check(fault, fault.arguments, "baseline", raw_folder)
+    baseline = run_check(fault, arguments, "baseline", raw_folder)
     entry["baseline_passed"] = baseline.script_exit == 0 and baseline.status == "PASS"
     if not entry["baseline_passed"]:
         entry["verdict"] = "BASELINE FAILED"
@@ -3921,7 +4115,7 @@ def prove(fault, raw_root):
 
     apply_fault(fault)
     try:
-        result = run_check(fault, fault.arguments + fault.fault_arguments, "fault", raw_folder)
+        result = run_check(fault, arguments + fault.fault_arguments, "fault", raw_folder)
     finally:
         revert_fault(fault)
     entry["actual_exit"] = result.step_exit
@@ -3936,41 +4130,77 @@ def is_proven(entry):
                                                 entry.get("verdict") == "UNDETECTED")
 
 
-def load_results(key):
-    """The stored entries of a record of this schema made at this content key. A record of
+def load_record(key):
+    """The stored record, if it is of this schema and made at this content key. A record of
     another schema, another key or none counts for nothing: every fault is proven again."""
     if OUTPUT.exists():
         document = json.loads(OUTPUT.read_text())
         if (isinstance(document, dict) and document.get("schema") == SCHEMA
                 and document.get("content_key") == key):
-            return {entry["fault_id"]: entry for entry in document["faults"]}
+            return document
     return {}
 
 
-def write_results(key, commit, compiler, entries):
+def load_results(key):
+    """The stored entries that count at this content key, by fault id."""
+    return {entry["fault_id"]: entry for entry in load_record(key).get("faults", [])}
+
+
+def made_here(compiler, shard):
+    """Where an entry, or a clean run of the whole step, is made."""
+    return {"platform": f"{platform.system()} {platform.machine()}", "compiler": compiler,
+            "ci_run": os.environ.get("GITHUB_RUN_ID"), "shard": shard}
+
+
+def record_of(key, commit, entries, clean_runs):
+    """The record as it is written, its statement worded for what it holds."""
     ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]
-    document = {
+    narrowed = sum(1 for entry in ordered if entry.get("narrowed_to"))
+    statement = ("Each fault ran in a throwaway clone. Baseline passed, the fault applied, the "
+                 "same step failed with this exit code and string, the fault reverted.")
+    if narrowed:
+        statement += (f" {narrowed} of these {len(ordered)} runs did not run the whole step: for "
+                      f"them the baseline and the faulted run were both of the one {NARROWED_STEP} "
+                      "test file narrowed_to names. The whole step passed on the clean tree once "
+                      "in each run that did so, as whole_step_clean lists; it was not run whole "
+                      "with those faults applied.")
+    return {
         "schema": SCHEMA,
         "content_key": key,
         "source_commit": commit,
-        "platform": f"{platform.system()} {platform.machine()}",
-        "compiler": compiler,
-        "statement": "Each fault ran in a throwaway clone. Baseline passed, the fault applied, "
-                     "the same step failed with this exit code and string, the fault reverted.",
+        "statement": statement,
+        "whole_step_clean": clean_runs,
+        "left_for_last": [fault.id for fault in FAULTS
+                          if fault.id in LEFT_FOR_LAST and fault.id not in entries],
         "faults": ordered,
     }
-    partial = OUTPUT.with_suffix(".partial")
+
+
+def write_record(path, document):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
     partial.write_text(json.dumps(document, indent=2) + "\n")
-    partial.replace(OUTPUT)
+    partial.replace(path)
+
+
+def write_results(key, commit, entries, clean_runs=()):
+    write_record(OUTPUT, record_of(key, commit, entries, list(clean_runs)))
 
 
 def main(argv=None):
+    global OUTPUT
     clear_git_variables()
     parser = argparse.ArgumentParser(description="Show every check failing on a fault.")
     parser.add_argument("--force", action="store_true", help="redo faults already proven")
     parser.add_argument("--only", help="comma-separated fault ids")
     parser.add_argument("--raw-logs", type=Path,
                         default=os.environ.get("CHECK_PROOF_LOGS") or WORK / "logs")
+    parser.add_argument("--narrow", action="store_true",
+                        help="run a py-scripts fault's one test file, not the whole step, once "
+                             "the whole step has passed clean")
+    parser.add_argument("--record", type=Path, default=OUTPUT,
+                        help="the record to resume and write, by default the committed one")
+    parser.add_argument("--shard", help="the name of the part of the proof this run is")
     parser.add_argument("--list", action="store_true", help="print the fault ids")
     parser.add_argument("--key", action="store_true",
                         help="print the content key of HEAD's tree and the source commit")
@@ -3996,28 +4226,43 @@ def main(argv=None):
         chosen = [fault for fault in FAULTS if fault.id in wanted]
 
     require_clean_tree()
-    compiler = compiler_name()
+    OUTPUT = args.record.resolve()
+    here = made_here(compiler_name(), args.shard)
     key, commit = content_key(), source_commit()
     entries = load_results(key)
+    clean_runs = load_record(key).get("whole_step_clean", [])
+    may_narrow = None
     prepare_tree()
     args.raw_logs.mkdir(parents=True, exist_ok=True)
 
     failed = 0
     for fault in chosen:
         known = entries.get(fault.id)
-        current = known is not None and known.get("fingerprint") == fingerprint(fault)
+        # A narrowed proof stands only where a narrowed one is asked for.
+        current = (known is not None and known.get("fingerprint") == fingerprint(fault)
+                   and (args.narrow or not known.get("narrowed_to")))
         if current and is_proven(known) and not args.force:
             print(f"{fault.id}: already {known['verdict']} at content key {short_key(key)}, "
                   f"source commit {commit}", flush=True)
             continue
-        print(f"{fault.id}: {fault.check} ...", flush=True)
-        entry = prove(fault, args.raw_logs)
+        narrowed_to = narrowed_file(fault) if args.narrow else None
+        if narrowed_to and may_narrow is None:
+            print(f"{NARROWED_STEP}: the whole step, clean ...", flush=True)
+            began = time.monotonic()
+            may_narrow = whole_step_passes(args.raw_logs)
+            clean = {"check": NARROWED_STEP, "passed": True, **here}
+            if may_narrow and clean not in clean_runs:
+                clean_runs.append(clean)
+            print(f"  passed {may_narrow}, {time.monotonic() - began:.0f} s", flush=True)
+        print(f"{fault.id}: {narrowed_to or fault.check} ...", flush=True)
+        began = time.monotonic()
+        entry = {**prove(fault, args.raw_logs, narrowed_to, may_narrow is True), **here}
         if fault.control:
             entry["control"] = True
         entries[fault.id] = entry
-        write_results(key, commit, compiler, entries)
+        write_results(key, commit, entries, clean_runs)
         print(f"  baseline {entry['baseline_passed']}, exit {entry['actual_exit']}, "
-              f"{entry['verdict']}", flush=True)
+              f"{entry['verdict']}, {time.monotonic() - began:.0f} s", flush=True)
         if not is_proven(entry):
             failed += 1
     print(f"{len(chosen) - failed} of {len(chosen)} faults as expected", flush=True)

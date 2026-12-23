@@ -1,0 +1,12 @@
+diff --git a/scripts/check.sh b/scripts/check.sh
+index ee20369..c0e1b1c 100755
+--- a/scripts/check.sh
++++ b/scripts/check.sh
+@@ -524,7 +524,6 @@ step_py_scripts() {
+     [[ ${#wanted[@]} -gt 0 ]] || { echo "--py-files names no file"; return 1; }
+     run_unittests "$1" python3 "${wanted[@]}"
+     code=$?
+-    NOTE="$NOTE, ONLY from $PY_FILES"
+     return "$code"
+ }
+ 

@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Splits the fault proof into shards that run as separate jobs, and joins their records.
+
+    python3 -I scripts/proof_shards.py plan [--only id,id]
+    python3 -I scripts/proof_shards.py run SHARD --record FILE [--only id,id] [--raw-logs DIR]
+    python3 -I scripts/proof_shards.py join RECORD... --output FILE [--only id,id]
+
+plan prints the shards as one line of JSON, the matrix of .github/workflows/proof.yml: each
+shard's name, its runner, and whether it needs the comparison's Python environment. The split is
+a function of scripts/prove_checks.py's fault list and the seconds below alone, so every job of a
+run works out the same one. Each listed fault is in exactly one shard, but for those of
+LEFT_FOR_LAST, which are in one only when --only names them. A fault in a source only arm64
+compiles goes to a macOS shard, and every other to a Linux one.
+
+run proves a shard's faults with prove_checks.py --narrow, which does the judging, and exits as
+it does: 1 if any fault went unproven.
+
+join makes one record of the shards' records, or of the committed record and the last fault's. It
+judges each entry again from what it holds, and refuses, with every reason, exit 1 and nothing
+written: a record of another schema or content key; an entry whose fingerprint or fields are not
+the listed fault's now, that is not proven, or that does not say where it was made; a fault
+proven twice, not at all, or not asked for; and a narrowed entry that names another file than the
+fault's, or whose shard has no clean run of the whole step. Faults of LEFT_FOR_LAST may be
+missing, and the record then names them. With --only it joins those faults alone, and will not
+write that over the committed record.
+
+Standard library only.
+"""
+
+import argparse
+import functools
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import prove_checks  # noqa: E402
+
+PROVER = Path(__file__).resolve().parent / "prove_checks.py"
+RUNNERS = {"linux": "ubuntu-24.04", "macos": "macos-15"}
+# Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
+ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp", "src/store/crc32c_armv8.cpp"}
+
+# A shard is filled to about this long, or to the length of its one fault if that is longer.
+SHARD_SECONDS = 5400
+# GitHub runs at most 20 jobs of an account at once, 5 of them on macOS.
+MOST_SHARDS = {"linux": 18, "macos": 2}
+
+# Rough seconds of one run of a whole step on a hosted Linux runner, from the CI run 48210919574
+# and the pilot of this workflow. They only balance the shards: no verdict or claim reads them.
+STEP_SECONDS = {"dev-test": 5300, "asan-test": 4200, "tsan-test": 1500, "coverage": 500,
+                "py-scripts": 230, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
+FUZZ_RUN_SECONDS = 50
+FILTERED_TEST_SECONDS = 30
+NARROWED_SECONDS = 10
+OTHER_SECONDS = 5
+REBUILD_SECONDS = 45
+# The first build of the preset a step needs.
+BUILD_SECONDS = {"dev": 60, "asan": 190, "tsan": 130, "fuzz": 140, "coverage": 0}
+
+
+def preset_of(fault):
+    """The build a fault's step needs, or None."""
+    if fault.check in ("dev-build", "dev-test", "oracle", "acceptance"):
+        return "dev"
+    family = fault.check.partition("-")[0]
+    return family if family in BUILD_SECONDS else None
+
+
+@functools.cache
+def narrowed_file(fault):
+    return prove_checks.narrowed_file(fault)
+
+
+def host_of(fault):
+    patch = prove_checks.patch_of(fault)
+    edited = prove_checks.patched_paths(patch.read_text(encoding="utf-8")) if patch else set()
+    return "macos" if edited & ARM64_SOURCES else "linux"
+
+
+def seconds_of(fault):
+    """About how long a fault takes: its step twice, and the rebuilds."""
+    if narrowed_file(fault):
+        return 2 * NARROWED_SECONDS
+    if "--test-regex" in fault.arguments:
+        step = FILTERED_TEST_SECONDS
+    elif fault.check.startswith("fuzz-"):
+        step = FUZZ_RUN_SECONDS
+    else:
+        step = STEP_SECONDS.get(fault.check, OTHER_SECONDS)
+    return 2 * (step + (REBUILD_SECONDS if preset_of(fault) else 0))
+
+
+def setups_of(fault):
+    """What a shard does once for all its faults that need it, with its seconds."""
+    preset = preset_of(fault)
+    setups = {preset: BUILD_SECONDS[preset]} if preset else {}
+    if narrowed_file(fault):
+        setups["whole step, clean"] = STEP_SECONDS[prove_checks.NARROWED_STEP]
+    return setups
+
+
+def fill(faults, count):
+    """The faults in `count` bins: the longest first, each into the bin it leaves shortest."""
+    bins = [{"seconds": 0, "setups": set(), "faults": []} for _ in range(count)]
+    for fault in sorted(faults, key=lambda fault: (-seconds_of(fault), fault.id)):
+        setups = setups_of(fault)
+
+        def after(shard):
+            return shard["seconds"] + seconds_of(fault) + sum(
+                seconds for name, seconds in setups.items() if name not in shard["setups"])
+        chosen = min(bins, key=after)
+        chosen["seconds"] = after(chosen)
+        chosen["setups"] |= set(setups)
+        chosen["faults"].append(fault.id)
+    return bins
+
+
+def split(faults):
+    """{shard name: its fault ids, in the prover's order}: the fewest shards per host that keep
+    each to SHARD_SECONDS, or to the longest fault's time, within MOST_SHARDS."""
+    shards = {}
+    order = {fault.id: place for place, fault in enumerate(faults)}
+    for host in RUNNERS:
+        mine = [fault for fault in faults if host_of(fault) == host]
+        if not mine:
+            continue
+        limit = max(SHARD_SECONDS, *(seconds_of(fault) + sum(setups_of(fault).values())
+                                     for fault in mine))
+        for count in range(1, MOST_SHARDS[host] + 1):
+            bins = fill(mine, count)
+            if max(shard["seconds"] for shard in bins) <= limit:
+                break
+        for number, shard in enumerate(bins, 1):
+            if shard["faults"]:
+                shards[f"{host}-{number:02}"] = sorted(shard["faults"], key=order.get)
+    return shards
+
+
+def chosen_faults(only):
+    """The faults a run is of: those named, or every listed one but those left for last."""
+    if not only:
+        return [fault for fault in prove_checks.FAULTS
+                if fault.id not in prove_checks.LEFT_FOR_LAST]
+    wanted = set(only.split(","))
+    unknown = wanted - {fault.id for fault in prove_checks.FAULTS}
+    if unknown:
+        raise SystemExit(f"proof_shards: unknown faults: {sorted(unknown)}")
+    return [fault for fault in prove_checks.FAULTS if fault.id in wanted]
+
+
+def matrix(shards):
+    by_id = {fault.id: fault for fault in prove_checks.FAULTS}
+    return {"include": [{"shard": name, "runner": RUNNERS[name.partition("-")[0]],
+                         "venv": any(by_id[fault].check == "py-compare" for fault in ids),
+                         "faults": len(ids)}
+                        for name, ids in shards.items()]}
+
+
+def place_of(item):
+    return tuple(item.get(field) for field in ("platform", "compiler", "ci_run", "shard"))
+
+
+def entry_problems(entry, fault, fingerprint, clean_places):
+    """Why an entry does not prove its fault, judged from its fields, not from its verdict's
+    word alone."""
+    problems = []
+    if entry.get("fingerprint") != fingerprint:
+        problems.append(f"its fingerprint is {entry.get('fingerprint')!r}, and the fault's is "
+                        f"{fingerprint!r} now")
+    for field, value in (("check", fault.check), ("expected_exit", fault.expected_exit),
+                         ("expected_string", fault.expected_string)):
+        if entry.get(field) != value:
+            problems.append(f"its {field} is {entry.get(field)!r}, not the fault's {value!r}")
+    matched = fault.expected_string or None
+    if (entry.get("control", False) is not fault.control or not prove_checks.is_proven(entry)
+            or entry.get("baseline_passed") is not True
+            or entry.get("actual_exit") != fault.expected_exit
+            or entry.get("matched_string") != matched):
+        problems.append(f"not proven: {entry.get('verdict')!r}, baseline passed "
+                        f"{entry.get('baseline_passed')!r}, exit {entry.get('actual_exit')!r}, "
+                        f"matched {entry.get('matched_string')!r}")
+    if not (entry.get("platform") and entry.get("compiler") and {"ci_run", "shard"} <= set(entry)):
+        problems.append("it does not say on what platform, with what compiler and in what CI run "
+                        "and shard it was made")
+    if "narrowed_to" not in entry:
+        problems.append("it does not say whether it ran the whole step")
+    elif entry["narrowed_to"] is not None:
+        if entry["narrowed_to"] != narrowed_file(fault):
+            problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
+                            f"{narrowed_file(fault)!r}")
+        if place_of(entry) not in clean_places:
+            problems.append("it was narrowed, and its record has no clean run of the whole step "
+                            "from the same place")
+    return problems
+
+
+def join(records, chosen, key, fingerprints):
+    """(entries by fault id, clean runs of the whole step, problems) of (name, document) pairs."""
+    entries, clean_runs, problems = {}, [], []
+    by_id = {fault.id: fault for fault in chosen}
+    for name, document in records:
+        if not isinstance(document, dict) or document.get("schema") != prove_checks.SCHEMA:
+            problems.append(f"{name}: not a record of the schema {prove_checks.SCHEMA}")
+            continue
+        if document.get("content_key") != key:
+            problems.append(f"{name}: made at content key {document.get('content_key')!r}, and "
+                            f"this tree's is {key!r}")
+            continue
+        clean = [run for run in document.get("whole_step_clean", [])
+                 if run.get("check") == prove_checks.NARROWED_STEP and run.get("passed") is True]
+        clean_runs += [run for run in clean if run not in clean_runs]
+        clean_places = {place_of(run) for run in clean}
+        for entry in document.get("faults", []):
+            fault = by_id.get(entry.get("fault_id"))
+            if fault is None:
+                problems.append(f"{name}: {entry.get('fault_id')!r} is not a fault asked for")
+                continue
+            if fault.id in entries:
+                problems.append(f"{name}: {fault.id} is in more than one place")
+                continue
+            entries[fault.id] = entry
+            problems += [f"{name}: {fault.id}: {problem}" for problem in
+                         entry_problems(entry, fault, fingerprints[fault.id], clean_places)]
+    missing = [fault.id for fault in chosen if fault.id not in entries]
+    if missing:
+        problems.append(f"{len(missing)} faults have no entry: {', '.join(missing)}")
+    return entries, clean_runs, problems
+
+
+def run_prover(*arguments, **options):
+    return subprocess.run([sys.executable, "-I", str(PROVER), *arguments], check=False,
+                          text=True, **options)
+
+
+def join_files(paths, output, only):
+    if only and output.resolve() == prove_checks.OUTPUT.resolve():
+        raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
+                         f"written to {prove_checks.OUTPUT.name}")
+    # As the prover, run as a program, prints them: loaded as a module it has others.
+    printed = run_prover("--fingerprints", stdout=subprocess.PIPE)
+    if printed.returncode != 0:
+        raise SystemExit("proof_shards: prove_checks.py --fingerprints failed")
+    records = [(str(path), json.loads(path.read_text(encoding="utf-8"))) for path in paths]
+    held = {entry.get("fault_id") for _, document in records if isinstance(document, dict)
+            for entry in document.get("faults", [])}
+    # A fault left for last is asked for once a record holds it.
+    chosen = chosen_faults(only) if only else [
+        fault for fault in prove_checks.FAULTS
+        if fault.id not in prove_checks.LEFT_FOR_LAST or fault.id in held]
+    key = prove_checks.content_key()
+    entries, clean_runs, problems = join(records, chosen, key, json.loads(printed.stdout))
+    if problems:
+        print("\n".join(f"proof_shards: {problem}" for problem in problems), file=sys.stderr)
+        print(f"proof_shards: {len(problems)} problems, so nothing is written", file=sys.stderr)
+        return 1
+    document = prove_checks.record_of(key, prove_checks.source_commit(), entries, clean_runs)
+    prove_checks.write_record(output, document)
+    left = document["left_for_last"]
+    print(f"proof_shards: {len(entries)} entries of {len(prove_checks.FAULTS)} listed, "
+          f"{sum(1 for entry in entries.values() if entry['narrowed_to'])} of them on one test "
+          f"file, not the whole step" + (f"; left for last: {', '.join(left)}" if left else ""))
+    return 0
+
+
+def main(argv=None):
+    prove_checks.clear_git_variables()
+    parser = argparse.ArgumentParser(description="Split the fault proof, and join its parts.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("plan", help="print the shards as a workflow matrix")
+    run = commands.add_parser("run", help="prove one shard's faults")
+    run.add_argument("shard")
+    run.add_argument("--record", type=Path, required=True)
+    run.add_argument("--raw-logs", type=Path)
+    joining = commands.add_parser("join", help="make one record of the shards' records")
+    joining.add_argument("records", type=Path, nargs="+")
+    joining.add_argument("--output", type=Path, required=True)
+    for command in (plan, run, joining):
+        command.add_argument("--only", help="comma-separated fault ids, in place of all")
+    args = parser.parse_args(argv)
+
+    if args.command == "join":
+        return join_files(args.records, args.output, args.only)
+    shards = split(chosen_faults(args.only))
+    if args.command == "plan":
+        print(json.dumps(matrix(shards), separators=(",", ":")))
+        return 0
+    if args.shard not in shards:
+        raise SystemExit(f"proof_shards: no shard {args.shard}: {', '.join(shards)}")
+    raw_logs = ("--raw-logs", str(args.raw_logs)) if args.raw_logs else ()
+    return run_prover("--narrow", "--record", str(args.record), "--shard", args.shard, "--only",
+                      ",".join(shards[args.shard]), *raw_logs).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

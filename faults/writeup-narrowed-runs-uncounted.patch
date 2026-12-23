@@ -1,0 +1,13 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+index 09155dd..c805983 100644
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -1027,7 +1027,7 @@ def prover(spec, context):
+         return sum(1 for fault in faults if entries.get(fault) == "PROVEN")
+     if wanted == "narrowed":
+         on_one_file = {item.get("fault_id") for item in walk(document, ["faults"])
+-                       if isinstance(item, dict) and item.get("narrowed_to")}
++                       if isinstance(item, dict) and item.get("narrowed")}
+         return sum(1 for fault in faults if fault in on_one_file)
+     if wanted == "controls_passed":
+         held = [entries[control] for control in controls if control in entries]

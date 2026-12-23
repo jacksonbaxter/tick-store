@@ -1,0 +1,16 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 5c991fe..a2a5ac9 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -174,10 +174,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+         if entry.get(field) != value:
+             problems.append(f"its {field} is {entry.get(field)!r}, not the fault's {value!r}")
+     matched = fault.expected_string or None
+-    if (entry.get("control", False) is not fault.control or not prove_checks.is_proven(entry)
+-            or entry.get("baseline_passed") is not True
+-            or entry.get("actual_exit") != fault.expected_exit
+-            or entry.get("matched_string") != matched):
++    if (entry.get("control", False) is not fault.control or not prove_checks.is_proven(entry)):
+         problems.append(f"not proven: {entry.get('verdict')!r}, baseline passed "
+                         f"{entry.get('baseline_passed')!r}, exit {entry.get('actual_exit')!r}, "
+                         f"matched {entry.get('matched_string')!r}")

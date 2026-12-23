@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 42c9ed4..ed5a514 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4097,7 +4097,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False):
+         "fingerprint": fingerprint(fault),
+         "expected_exit": fault.expected_exit,
+         "expected_string": fault.expected_string,
+-        "narrowed_to": narrowed_to,
++        "narrowed_to": None,
+         "actual_exit": None,
+         "matched_string": None,
+         "baseline_passed": False,

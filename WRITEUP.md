@@ -306,8 +306,8 @@ The bound-seed gate checks fixed inputs, pass or fail. A login or a backup can t
 executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 
-The checks and the faults that prove them are in the README; the prover's
-record covers 99 of its 756 listed faults.
+The README gives the checks and faults; the record covers 99 of
+781, 0 on a test file, not the whole step.
 
 ## Limits
 

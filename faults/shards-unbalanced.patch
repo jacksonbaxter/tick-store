@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 5c991fe..a2db2df 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -110,7 +110,7 @@ def fill(faults, count):
+         def after(shard):
+             return shard["seconds"] + seconds_of(fault) + sum(
+                 seconds for name, seconds in setups.items() if name not in shard["setups"])
+-        chosen = min(bins, key=after)
++        chosen = bins[0]
+         chosen["seconds"] = after(chosen)
+         chosen["setups"] |= set(setups)
+         chosen["faults"].append(fault.id)

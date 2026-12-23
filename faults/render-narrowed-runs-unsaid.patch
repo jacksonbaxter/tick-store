@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index a4c4fa9..13d4b7a 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4601,7 +4601,7 @@ def render_proofs(path, prover=None):
+     text = (f"`{PROOFS_FILE.as_posix()}` holds {runs}, made at source commit `{commit[:7]}`"
+             f"{where}: {', and '.join(parts)}.")
+     narrowed = sum(1 for entry in entries if entry.get("narrowed_to"))
+-    if narrowed:
++    if narrowed == len(entries):
+         text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
+                  "names the fault, clean and then faulted, not the whole `py-scripts` step, which "
+                  "ran whole on the clean tree once in each job that did so.")

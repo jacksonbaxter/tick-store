@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 5c991fe..430e757 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -187,7 +187,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+     if "narrowed_to" not in entry:
+         problems.append("it does not say whether it ran the whole step")
+     elif entry["narrowed_to"] is not None:
+-        if entry["narrowed_to"] != narrowed_file(fault):
++        if not entry["narrowed_to"].startswith("tests/"):
+             problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
+                             f"{narrowed_file(fault)!r}")
+         if place_of(entry) not in clean_places:
