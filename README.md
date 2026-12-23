@@ -6,8 +6,10 @@ than the source. It gives every message back bit-exact, on that day and a second
 is re-encoded and compared byte for byte, and the SHA-256 of the whole stream matches the source's.
 
 On the same day and machine as Parquet, ArcticDB and QuestDB, it takes the least disk of the four.
-Of the four systems' headline variants, it has the lowest median and p99 latency, warm and cold,
-on the two single-symbol queries: one hour of one symbol (Q2), and its per-minute aggregate (Q3).
+On the two single-symbol queries, one hour of one symbol (Q2) and its per-minute aggregate (Q3), its
+median and p99 were the lowest of the four systems' headline variants, so the target's own rule marks
+them met below. I do not count them as wins: the host was swapping memory during some rivals' runs,
+which may favour tick-store.
 ArcticDB's per-security variant is faster on both, 49.65 and 26.19 ms warm against 74.32 and
 35.81 ms, and takes 9.8 s on Q1 warm.
 
