@@ -9277,13 +9277,20 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   the workflow runs the Linux shards alone unless asked, and the arm64 shard can run by itself
   there or on a local Mac. Its entries then have a null `ci_run`, and the record and the README
   count them as made outside CI.
+- **The arm64 shard on a local Mac.** `proof_shards.py run macos-01` there proved all six faults,
+  and `join --host macos` joined them, its statement counting all six as made outside CI.
+- **A third run, refused.** Run 51455605710, on the tree with `jb-fast-check`'s later commits, did
+  not pass: the whole step failed clean on Linux, in
+  `test_a_skipped_acceptance_test_fails_the_step`, so the shard narrowed nothing. GNU grep will
+  not read the file its output goes to, so `check.sh`'s acceptance step misses a skipped test
+  there. It passes on macOS. The full proof waits for that to be put right.
 - **Shown failing.** The new checks have 30 faults: the split and the join (`shards-*`, `join-*`),
   the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
   `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on
   narrowed and local runs, and the new workflow. In a first run of 25 with `--narrow` on macOS, 24
   were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
   stopped on an error of its own, not on its assertion. I corrected the test, and the second run
-  on GitHub gave PROVEN.
+  on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree.
 - **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
   on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
   made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".
