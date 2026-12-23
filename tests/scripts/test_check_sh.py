@@ -229,6 +229,18 @@ class CheckScript(unittest.TestCase):
                                    str(self.logs), "--only", "acceptance"],
                                   capture_output=True, text=True, env=env)
             self.assertEqual(done.returncode, expected, done.stdout)
+        # A grep that cannot look for skips has not found that there are none.
+        (folder / "test_one.py").write_text(
+            "import unittest\nclass One(unittest.TestCase):\n"
+            "    def test_a(self): pass\nunittest.main()\n")
+        (self.logs / "grep").write_text(
+            "#!/bin/sh\ncase \"$*\" in *'^OK ('*) exit 2 ;; esac\n"
+            f'exec {shutil.which("grep")} "$@"\n')
+        (self.logs / "grep").chmod(0o755)
+        done = subprocess.run([str(tree / "scripts" / "check.sh"), "--log-dir", str(self.logs),
+                               "--only", "acceptance"], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("grep failed", (self.logs / "acceptance.log").read_text())
 
     def exported_copy(self):
         """This tree's tracked files as a sync to the Linux host exports them: no .git, and a
