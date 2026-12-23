@@ -138,13 +138,15 @@ results file holds.
 `CC`, `CXX` and `clang-tidy` come from the environment, from the same upstream LLVM. A missing
 one is a clear error, and so is a missing `actionlint`, which `scripts/install_tools.sh
 actionlint shellcheck` installs into the gitignored `.tools/` after checking its SHA-256. Raw
-step logs go under `build/check/`, or `--log-dir` or `CHECK_LOG_DIR`.
+step logs go under `build/check/`, or `--log-dir` or `CHECK_LOG_DIR`, and a second run in a folder
+that is in use is refused.
 
 `--fast` builds optimised in `build/fast` and runs the unit tests, G-1 and G-2 on a small stream,
 the acceptance tests in `tests/acceptance/`, the results and page checks, actionlint and the hygiene
 check. It lets no step skip and ends with a list of what failed. It leaves out what takes longer,
-and `scripts/check_ties.py`, which fails until the faults below are all proven again. CI runs it as
-one job of its own, `fast-check`.
+`scripts/check_ties.py`, which fails until the faults below are all proven again, and the question
+whether G-3's fuzzing ran on today's code, which any change to `src/` answers with no. The full run
+and CI's `repo` jobs ask both. CI runs `--fast` as one job of its own, `fast-check`.
 
 The acceptance tests drive the built programs on generated days: every byte stored comes back,
 `tick_query`'s answers equal a naive calculation, and a store with a flipped bit or a cut end is

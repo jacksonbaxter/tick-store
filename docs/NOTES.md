@@ -9242,6 +9242,18 @@ store with a flipped bit or a cut end is refused with an error that says what is
 - **The proof record.** `results/check-proofs.json` is not changed and holds none of the four, so
   `check-ties` still fails on that file, and on no other. `--fast` leaves `check-ties` out for that
   reason, which a comment in `check.sh` gives.
+- **What a review found.** Six bugs got past the first version of these tests, because the generated
+  values were small: a price without its bit 31, a time cut to 46 bits, an order reference cut to
+  32, a locate cut to 8, and the minute's and the whole column's share sums cut to 32. The days now
+  run from 04:00 to 20:00 with values up to the most a query can report, and each of the six,
+  planted by hand in a scratch clone, fails a test. A message past that most is stored exactly and
+  left out of its stock's queries, which the generator and the queries' test say.
+- **What else it found.** Two runs in one log folder shared a summary, so a failed `--fast` could end
+  as passed: a folder now takes one run at a time, and a run passes only if each of its steps has
+  exactly one result and it is a pass. A skipped acceptance test passed. A program the build no
+  longer made was still tested, from an earlier build. And `render-check` failed on any change to
+  the fuzzed code, so `--fast` now runs it with `--pages-only`, which leaves G-3's tie to the full
+  run and CI's `repo` jobs.
 
 ## Process notes
 
