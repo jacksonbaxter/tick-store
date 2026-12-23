@@ -3564,7 +3564,8 @@ FAULTS = (
           "top bit of each tracking number, which the oracle step's four small ones never set",
           CHECK_FAILED, "FAIL: test_a_stored_stream_comes_back_byte_for_byte (__main__.RoundTrip"),
     Fault("acceptance-window-end-included", "acceptance", "a rows query keeps the messages at "
-          "its window's end, which is outside it", CHECK_FAILED,
+          "its window's end, which is outside it, where it decodes a segment whole",
+          CHECK_FAILED,
           "FAIL: test_answers_equal_a_naive_calculation (__main__.Queries"),
     Fault("acceptance-block-crc-ignored", "acceptance", "a block whose CRC32C differs is decoded "
           "all the same", CHECK_FAILED,
