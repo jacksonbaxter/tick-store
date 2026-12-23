@@ -9250,9 +9250,10 @@ store with a flipped bit or a cut end is refused with an error that says what is
   left out of its stock's queries, which the generator and the queries' test say.
 - **What else it found.** Two runs in one log folder shared a summary, so a failed `--fast` could end
   as passed: a folder now takes one run at a time, and a run passes only if each of its steps has
-  exactly one result and it is a pass. A skipped acceptance test passed. A program the build no
-  longer made was still tested, from an earlier build. And `render-check` failed on any change to
-  the fuzzed code, so `--fast` now runs it with `--pages-only`, which leaves G-3's tie to the full
+  exactly one result, a pass, or a skip in a mode that allows skips. A skipped acceptance test
+  passed. A program the build no longer made was still tested, from an earlier build. And
+  `render-check` failed on any change to the fuzzed code, so `--fast` now runs it with
+  `--pages-only`, which leaves G-3's tie to the full
   run and CI's `repo` jobs.
 
 ### The fault proof in parallel jobs
