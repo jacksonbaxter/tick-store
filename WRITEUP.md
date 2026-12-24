@@ -266,10 +266,10 @@ names systems timed while the host swapped memory.
 |---|---|---|---|---|---|
 | Timestamps, store as built | ≤ 20 bits (KX case study, NYSE quotes) | 22.819 bits; per stock, codec alone, 25.488 bits | 2.82; 5.49 bits | missed in part | File order: 18.757 bits |
 | Add prices, file order | ≤ 7.9 bits (ALP paper, stock doubles) | 15.254 bits | 7.35 bits | missed in part | Per stock met |
-| Gorilla's bits over the integer codec's, file order | ≥ 1.53x (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: 1.237x to 1.511x | 0.019 to 0.293 | missed in part | Not measured |
+| Gorilla's bits over the integer codec's, file order | ≥ 1.53x (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: 1.237x to 1.511x | 0.019 to 0.293 | missed in part | Cause unmeasured |
 | References, store as built | ≤ 11.2 bits (KX case study) | new orders' own references 11.363 bits; imports 25.943 bits | 0.16; 14.74 bits | missed in part | New orders: 7.797 bits in file order; imports are full references |
-| Shares | ≤ 3.8 bits (KX case study) | executions, trades, imbalances 3.907 to 7.758; store, adds 4.165 bits, reductions 7.284 bits | 0.11 to 3.96 bits | missed in part | Not measured |
-| Gorilla decode, M4 | ≤ 2.12 ns (mailing-list post, smooth synthetic values) | 8.897 ns | 4.20x | missed | Not measured |
+| Shares | ≤ 3.8 bits (KX case study) | executions, trades, imbalances 3.907 to 7.758; store, adds 4.165 bits, reductions 7.284 bits | 0.11 to 3.96 bits | missed in part | Cause unmeasured |
+| Gorilla decode, M4 | ≤ 2.12 ns (mailing-list post, smooth synthetic values) | 8.897 ns | 4.20x | missed | Cause unmeasured |
 | Gorilla decode in L1 | ≤ 21.3 cycles (ALP paper, Intel Ice Lake) | 60.66 cycles | 2.85x | missed | 198.40 instructions a value |
 | Delta decode, M4 | ≥ 3.6 G values/s (FastLanes, Apple M1) | 3.40 G values/s | 5.6% | missed | 7 of 65 widths reach it |
 | Delta decode | ≤ 0.377 cycles (FastLanes, Zen 3 server) | 2.709 cycles | 7.18x | missed; a remote login during one of the 65 cases behind its median | 5.46 instructions a value |
