@@ -151,7 +151,7 @@ What this means for a fair run:
 ### Decisions
 
 - AVX2 kernels get a short ASan and UBSan pass on `debian`. AVX2 decoders also get their fuzz runs on `debian`, because the Mac cannot
-  execute them. These run through `~/quant-projects/bin/heavy.sh`, avoid `cpu4` and `cpu5`, and must not overlap a measurement.
+  execute them. These run through `heavy.sh`, avoid `cpu4` and `cpu5`, and must not overlap a measurement.
 - macOS counters and pinning are not blockers, because `debian` supplies both. Results from the Mac state plainly that they are
   unpinned and have no counters. `proc_pid_rusage` is not used in their place.
 - QuestDB silently accepts a bad `cairo.commit.mode`, so the harness must read back the setting in force for every comparison system
@@ -1127,7 +1127,7 @@ The first two attempts failed, and the fixes are committed:
 **debian.**
 - The Linux build gate passed at `4302ce8`: the dev build, then ctest, 570 of 570 tests.
 - The gate had failed one test at `7ebb81b`: the `ReferenceEval` use after free described above, which exited 0 there.
-- G-1 on 12302019 passed through `~/quant-projects/bin/heavy.sh` with `taskset -c 2,6,7` (`results/roundtrip-12302019-linux.json`, now on the real store):
+- G-1 on 12302019 passed through `heavy.sh` with `taskset -c 2,6,7` (`results/roundtrip-12302019-linux.json`, now on the real store):
 
 | Run | Wall time | Peak RSS (VmHWM) |
 |---|---|---|
@@ -2602,7 +2602,7 @@ columns:
 DS-4 needs the Linux kernel file, and two runs at `bcbf873` were refused ("Decode targets under
 measure.sh"). Three more ran at `b053aff`, synced to `debian` with `debian_sync.sh`. The kernel
 code is the same as at `bcbf873`. Each was a complete `simd_kernel_bench` run of 314 cases through
-`scripts/run_bench.py` under `~/quant-projects/bin/measure.sh`, pinned to cpu4, with
+`scripts/run_bench.py` under `measure.sh`, pinned to cpu4, with
 `perf_event_paranoid` at 2, after `--verify-all` passed. The runs were spaced to find a quiet
 host. Before each one, the load was under 1 and nothing held the `measure.sh` lock. Before the
 third, cpu5 was busy 5 jiffies in 20 s.
@@ -2943,16 +2943,15 @@ Four `heavy.sh` jobs, as at `ea1dde4`, so a measurement can get in between. Each
 slowest target's replay and merge plus 1,800 s: about 33 minutes for the first (`fuzz_pfor`,
 90 s and 90 s) and 30 to 31 for the others, so about 2 hours 5 minutes, and the fuzz build.
 
-On `debian`, after `debian_sync.sh tick-store` exports F to `~/quant-projects/tick-store/src`
-with its `COMMIT`, in a `bash -s` heredoc that sources `~/quant-projects/.toolchain/env.sh` and
-`~/quant-projects/tick-store/env-debian.sh`, from `~/quant-projects/tick-store/src`, with
-`P=$HOME/quant-projects/tick-store`:
+On `debian`, after `debian_sync.sh tick-store` exports F to `$P/src` with its `COMMIT`, in a
+`bash -s` heredoc that sources the toolchain's environment script and `$P/env-debian.sh`, from
+`$P/src`, with `P` this project's folder on that host and `heavy.sh` called by its full path there:
 
 ```sh
-~/quant-projects/bin/heavy.sh taskset -c 2,6,7 sh -c "cmake --preset fuzz -B $P/build/fuzz \
+heavy.sh taskset -c 2,6,7 sh -c "cmake --preset fuzz -B $P/build/fuzz \
     -DFETCHCONTENT_BASE_DIR=$P/build/_deps && cmake --build $P/build/fuzz -j 3"
 mkdir -p $P/logs/g3-F
-setsid nohup ~/quant-projects/bin/heavy.sh taskset -c 2,6,7 python3 -I scripts/fuzz_g3.py \
+setsid nohup heavy.sh taskset -c 2,6,7 python3 -I scripts/fuzz_g3.py \
     --logs $P/logs/g3-F --cpus 2,6,7 --level avx2 --build $P/build/fuzz --corpus $P/corpus \
     --work $P/build/fuzz/g3 --artifacts $P/artifacts \
     fuzz_pfor fuzz_dictionary fuzz_itch_query fuzz_itch_store fuzz_run_length \
@@ -3129,11 +3128,11 @@ modes, and only `markdown` mode shows the README as the repository page does.
 
 The raw output, the renders and `prove-only-9f77e52.txt` with its logs, is kept outside the repository.
 
-### Repo layout: CLAUDE.md, docs/ and the licence
+### Repo layout: a local file, docs/ and the licence
 
 At the user's request, three changes to what the repository holds, and none to the store.
 
-- `CLAUDE.md` is no longer tracked (`eb72b71`): `git rm --cached`, and `/CLAUDE.md` in
+- A file of local settings is no longer tracked (`eb72b71`): `git rm --cached`, and a line in
   `.gitignore`. The file stays on disk, and history is not rewritten, so every commit a results
   file cites still exists. No check or test named it, and it named neither moved file.
 - `NOTES.md` and `TASKS.md` moved to `docs/` with `git mv` (`2596d04`). At `83cd39b`, 93
@@ -7589,7 +7588,7 @@ scan, cold; the list went from 249 words to 253 (R1-29). Faults added:
 now finds the new sentence. Each was shown by hand at the commit that made it, with the faults
 whose tests hold the changed phrase.
 
-**The entries no page showed, the third checks review and a recruiter's read (R1-30 to
+**The entries no page showed, the third checks review and a first-time reader's read (R1-30 to
 R1-37).** My entry check under R1-26 left two kinds of entry that marked no page. RESULTS.md's
 kernel table now marks each median that takes a disturbed case, and each column or codec figure
 from one, " (disturbed)", read from the record by case and file: `pfor_delta_two_pass` scalar 0.96
@@ -7608,7 +7607,7 @@ per stock is faster", passes, and so does G2, which ranks ArcticDB over tick-sto
 ranks QuestDB over Parquet on Q2 warm, is refused too: the rule fails safe, which I left as it is
 and `docs/checks.md` says (C3-3) (R1-31, R1-32). Four faults' expected strings named a test any
 failure of which passed them; each now expects its own failure, and I checked each fault's log
-for the other two pitch faults' strings (C3-4, R1-37). For a recruiter's read, the sentence under
+for the other two pitch faults' strings (C3-4, R1-37). For a first-time reader, the sentence under
 the table says the same claim plainly, 43 words to 42 (the prose under the table 115 to 114)
 (R1-35); "which may flatter" is "which may favour" wherever it is generated (R1-36); and the list
 stands under "## What the table leaves out" with a lead-in giving the targets above and the 32
