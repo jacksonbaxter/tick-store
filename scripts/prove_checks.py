@@ -727,10 +727,11 @@ FAULTS = (
           "time it refuses trailing bytes", EXIT_CTEST,
           "ERROR: LeakSanitizer: detected memory leaks",
           arguments=("--test-regex", "ItchTruncation")),
-    # The seed generator decodes unknown types of its own, and on Linux LeakSanitizer watches it too,
-    # so a leak on every unknown type stops the build and the fuzzer never runs. No seed is of type 0.
+    # The seed generator decodes unknown types of its own, 0 and 'z', and on Linux LeakSanitizer
+    # watches it too, so a leak on either stops the build and the fuzzer never runs. It only writes
+    # out the seed of type 0xFF, which the fuzzer then decodes.
     Fault("fuzz-itch-message-leak", "fuzz-itch-message", "the decoder leaks a copy of the type "
-          "byte of each message of type 0 it refuses", EXIT_LIBFUZZER,
+          "byte of each message of type 0xFF it refuses", EXIT_LIBFUZZER,
           "ERROR: LeakSanitizer: detected memory leaks", arguments=FUZZ_ARGUMENTS),
     Fault("tsan-queue-race", "tsan-test", "the bounded queue pushes after releasing its lock",
           EXIT_CTEST, "ThreadSanitizer: data race"),

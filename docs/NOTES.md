@@ -9308,6 +9308,15 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   compares the commit. The statement counted the runs narrowed to a test file and left out 51 that
   ran only some tests or source files; each entry now says what it ran, and the count comes from
   that.
+- **What a trial on Linux found.** Run 51490303311 tried the 167 Linux faults outside `py-scripts`,
+  but for the one left for last, and 27 of `py-scripts`. Ten were not proven, none of them falsely.
+  ctest there adds a value to the names of tests that take one, so eight `BoundSeeds` faults found
+  no test, or not their text; they and the arm64 `OracleGrid` one now expect gtest's own line. In
+  `fuzz-container-metadata-start` the generator read the parser's result unchecked, and what came
+  of it differed by C++ library; the fault now has the parser refuse the file. In
+  `fuzz-itch-message-leak` the seed generator leaked as well, under the LeakSanitizer that is on by
+  default on Linux, so the build failed first; the leak is now on type 0xFF, which the generator
+  writes out and never decodes. Run 51512330875 proved the first nine that run on Linux.
 - **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
   on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
   made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".
