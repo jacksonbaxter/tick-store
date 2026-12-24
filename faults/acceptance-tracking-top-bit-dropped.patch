@@ -1,0 +1,13 @@
+diff --git a/src/store/itch_segment.cpp b/src/store/itch_segment.cpp
+index ab682ea..a8acccf 100644
+--- a/src/store/itch_segment.cpp
++++ b/src/store/itch_segment.cpp
+@@ -372,7 +372,7 @@ struct SegmentBuilder::State {
+         locates.push_back(h.stock_locate);
+         positions.push_back(position);
+         push(Column::timestamp, h.timestamp_ns);
+-        push(Column::tracking, h.tracking_number);
++        push(Column::tracking, h.tracking_number & 0x7FFFU);
+         tracking_key.push_back(symbol);
+         // The first and last times are the file's first and last typed records', which the
+         // stored order need not visit first and last.

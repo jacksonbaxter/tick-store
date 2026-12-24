@@ -1,0 +1,13 @@
+diff --git a/src/harness/query_cli.cpp b/src/harness/query_cli.cpp
+index dc3a4b3..efb668b 100644
+--- a/src/harness/query_cli.cpp
++++ b/src/harness/query_cli.cpp
+@@ -550,7 +550,7 @@ int run_query_cli(std::span<const std::string_view> arguments, std::istream& in,
+     if (!reader.has_value()) {
+         output.err += std::format("tick_query: the store does not open: {}\n",
+                                   store::to_string(reader.error()));
+-        return kExitMismatch;
++        return kExitPass;
+     }
+     ItchQuery query{*reader, query_path};
+     // Choosing the kernel set here, before the ready line, means a TICK_STORE_SIMD cap that

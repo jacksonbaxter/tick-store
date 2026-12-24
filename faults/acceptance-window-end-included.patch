@@ -1,0 +1,13 @@
+diff --git a/src/store/itch_query.cpp b/src/store/itch_query.cpp
+index b0a6baa..7ae7f89 100644
+--- a/src/store/itch_query.cpp
++++ b/src/store/itch_query.cpp
+@@ -1374,7 +1374,7 @@ std::expected<std::vector<QueryRow>, ItchStoreError> ItchQuery::rows(
+         return out;
+     }
+     const auto keep = [&](const QueryRow& row) {
+-        if (row.ts_ns >= start_ns && row.ts_ns < end_ns &&
++        if (row.ts_ns >= start_ns && row.ts_ns <= end_ns &&
+             (!locate.has_value() || row.locate == *locate)) {
+             out.push_back(row);
+         }

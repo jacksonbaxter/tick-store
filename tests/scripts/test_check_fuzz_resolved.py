@@ -180,6 +180,25 @@ class EntryTest(unittest.TestCase):
                                  ("rev-parse", "--show-toplevel")])
         self.assertIs(check_fuzz.git, check_fuzz_resolved.GIT)
 
+    def test_content_only_leaves_out_today_s_code_and_nothing_else(self):
+        # The code changed and a fuzz target was added since: the file is stale, and still true.
+        with (self.repo / "src/codec/pfor.cpp").open("a", encoding="utf-8") as file:
+            file.write("// changed\n")
+        with self.cmake.open("a", encoding="utf-8") as file:
+            file.write("tick_store_add_fuzzer(fuzz_new)\n")
+        path = self.dir / f"fuzz-g3-{EARLIER[:12]}.json"
+        path.write_text(json.dumps(document_at(EARLIER)), encoding="utf-8")
+        arguments = ["--cmake", str(self.cmake), "--repo", str(self.repo), str(path)]
+
+        def verdict(*options):
+            return subprocess.run([sys.executable, "-I", str(ENTRY), *options, *arguments],
+                                  capture_output=True, text=True, check=False).returncode
+
+        self.assertEqual(verdict(), check_fuzz.EXIT_INVALID)
+        self.assertEqual(verdict("--content-only"), check_fuzz.EXIT_OK)
+        path.write_text(path.read_text().replace('"targets_clean": ', '"targets_clean": 1'))
+        self.assertEqual(verdict("--content-only"), check_fuzz.EXIT_INVALID)
+
     def test_render_results_runs_g3_s_validator_through_the_entry(self):
         self.assertEqual(render_results.CHECK_FUZZ, ENTRY)
 

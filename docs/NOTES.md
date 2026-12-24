@@ -9223,6 +9223,39 @@ docs/REVIEW.md closed with its reason, and a check's limit in docs/checks.md.
   minutes and one plain dev-build run's seconds from logs no results file holds, and measuring
   them is not done.
 
+### The everyday check and the acceptance tests
+
+2026-12-23. `scripts/check.sh --fast` runs the everyday set of steps from an optimised build of its
+own, `build/fast`, with as many jobs as the host has processors. It lets no step skip and ends with
+a list of what failed. CI runs it on Linux as a job of its own, `fast-check`. The other modes run
+the steps they ran before and one more, `acceptance`, which CI's unit jobs run too.
+
+`tests/acceptance/` drives the built programs, on days generated from fixed seeds it prints: a
+stored stream comes back byte for byte, `tick_query`'s answers equal a naive calculation, and a
+store with a flipped bit or a cut end is refused with an error that says what is wrong and where.
+
+- **Shown failing.** Each of the four tests has a fault in `faults/`, `acceptance-*`. In a scratch
+  clone, `prove_checks.py --only` gave all four PROVEN: a tracking number stored without its top
+  bit, a window's end taken as inside it, a block's CRC32C ignored, and `tick_query` exiting 0 on a
+  store it could not open. By hand there, the round trip's test also failed with a `verify` that
+  passes everything, and the queries' test with `fuzz-itch-query-first-run-skipped`.
+- **The proof record.** `results/check-proofs.json` is not changed and holds none of the four, so
+  `check-ties` still fails on that file, and on no other. `--fast` leaves `check-ties` out for that
+  reason, which a comment in `check.sh` gives.
+- **What a review found.** Six bugs got past the first version of these tests, because the generated
+  values were small: a price without its bit 31, a time cut to 46 bits, an order reference cut to
+  32, a locate cut to 8, and the minute's and the whole column's share sums cut to 32. The days now
+  run from 04:00 to 20:00 with values up to the most a query can report, and each of the six,
+  planted by hand in a scratch clone, fails a test. A message past that most is stored exactly and
+  left out of its stock's queries, which the generator and the queries' test say.
+- **What else it found.** Two runs in one log folder shared a summary, so a failed `--fast` could end
+  as passed: a folder now takes one run at a time, and a run passes only if each of its steps has
+  exactly one result, a pass, or a skip in a mode that allows skips. A skipped acceptance test
+  passed. A program the build no longer made was still tested, from an earlier build. And
+  `render-check` failed on any change to the fuzzed code, so `--fast` now runs it with
+  `--pages-only`, which leaves G-3's tie to the full
+  run and CI's `repo` jobs.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from

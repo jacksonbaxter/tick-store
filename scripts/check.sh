@@ -2,6 +2,7 @@
 # Runs every check of the project, one step at a time, then prints a summary table.
 #
 #     scripts/check.sh [--quick | --no-skips] [--fuzz-seconds N] [--log-dir DIR] [--only a,b,c]
+#     scripts/check.sh --fast [--log-dir DIR]
 #     scripts/check.sh --list
 #
 # The toolchain comes from the environment: CXX and CC, clang-tidy, llvm-cov and the rest
@@ -13,6 +14,9 @@
 # on a usage or toolchain error. A skipped step is reported as skipped and is not a pass.
 #
 # Options:
+#   --fast            the everyday check: FAST_STEPS below, from an optimised build of its own
+#                     in build/fast, on every processor. No step may skip, and it ends with a
+#                     list of what failed
 #   --quick           skip the sanitizers, fuzzing and coverage, and say so in the summary
 #   --no-skips        every step must run: one that would skip fails with its reason. CI
 #                     passes it, so a step it names cannot pass there by not running. It
@@ -46,12 +50,22 @@ cd "$ROOT" || exit 2
 FUZZ_TARGETS="fuzz-columns fuzz-container fuzz-dictionary fuzz-gorilla-timestamps fuzz-gorilla-xor
 fuzz-itch-frame fuzz-itch-message fuzz-itch-query fuzz-itch-store fuzz-pfor fuzz-run-length
 fuzz-stream-vbyte fuzz-stub-store"
-ALL_STEPS="dev-build dev-test oracle asan-build asan-test tsan-build tsan-test clang-tidy
+ALL_STEPS="dev-build dev-test oracle acceptance asan-build asan-test tsan-build tsan-test clang-tidy
 fuzz-build $FUZZ_TARGETS coverage py-scripts py-compare check-results check-compare
 check-ties render-check writeup-check actionlint hygiene"
+# check-ties is left out, though it is quick: it fails until every listed fault is proven again,
+# because results/check-proofs.json holds 101 of them, and then after each change to the code
+# until they are proven once more. The full run and CI's repo job still run it. The sanitizers,
+# fuzzing, clang-tidy, coverage and the Python tests take too long for this mode.
+FAST_STEPS="dev-test,oracle,acceptance,check-results,check-compare,render-check,writeup-check,\
+actionlint,hygiene"
 JOBS=6
 TEST_TIMEOUT=900
 
+# Where the dev steps build and find the programs. --fast has a folder of its own, so going back
+# and forth between it and a full run rebuilds nothing.
+DEV_BUILD=build/dev
+FAST=0
 QUICK=0
 NO_SKIPS=0
 FUZZ_SECONDS=20
@@ -74,6 +88,7 @@ value_of() {
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --fast) FAST=1 ;;
         --quick) QUICK=1 ;;
         --no-skips) NO_SKIPS=1 ;;
         --fresh-corpus) FRESH_CORPUS=1 ;;
@@ -93,6 +108,18 @@ done
 if [[ $QUICK -eq 1 && $NO_SKIPS -eq 1 ]]; then
     echo "check.sh: --no-skips and --quick contradict each other: --quick skips steps" >&2
     exit 2
+fi
+
+if [[ $FAST -eq 1 ]]; then
+    if [[ $QUICK -eq 1 || -n $ONLY$TEST_REGEX ]]; then
+        echo "check.sh: --fast picks its own steps and runs all their tests, so it takes no" \
+             "--quick, --only or --test-regex" >&2
+        exit 2
+    fi
+    ONLY=$FAST_STEPS
+    NO_SKIPS=1
+    DEV_BUILD=build/fast
+    JOBS=$(getconf _NPROCESSORS_ONLN)
 fi
 
 if ! [[ $FUZZ_SECONDS =~ ^[1-9][0-9]*$ ]]; then
@@ -136,7 +163,7 @@ unset $(git rev-parse --local-env-vars) GIT_NAMESPACE
 # Steps a step cannot run without. A step blocked this way is a failure, not a skip.
 needs() {
     case $1 in
-        dev-test|oracle) echo dev-build ;;
+        dev-test|oracle|acceptance) echo dev-build ;;
         asan-test) echo asan-build ;;
         tsan-test) echo tsan-build ;;
         fuzz-build) ;;
@@ -179,6 +206,13 @@ STEPS=$(selected_steps) || exit 2
 
 mkdir -p "$LOG_DIR" "$ROOT/build/tmp" || exit 2
 LOG_DIR=$(cd "$LOG_DIR" && pwd -P) || exit 2
+# One run at a time in a log folder: a second would empty the first one's summary. The lock is on
+# this shell's open file, which no step gets, so it goes when the run ends, however it ends.
+exec 9>"$LOG_DIR/.lock" || exit 2
+if ! python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+    echo "check.sh: another run is using $LOG_DIR. Wait for it, or pass --log-dir." >&2
+    exit 2
+fi
 rm -f "$LOG_DIR"/*.log "$LOG_DIR/summary.tsv"
 # Every tool that wants a scratch file gets it inside the gitignored build folder.
 export TMPDIR=$ROOT/build/tmp
@@ -238,6 +272,9 @@ build_preset() {
 test_preset() {
     local preset=$1 log=$2 exclude=${3:-} code skipped total
     local args=(--preset "$preset" --no-tests=error --timeout "$TEST_TIMEOUT")
+    if [[ $FAST -eq 1 ]]; then
+        args=(--test-dir "$DEV_BUILD" --output-on-failure --parallel "$JOBS" "${args[@]:2}")
+    fi
     [[ -z $TEST_REGEX ]] || args+=(-R "$TEST_REGEX")
     [[ -z $exclude ]] || args+=(-E "$exclude")
     ctest "${args[@]}"
@@ -245,6 +282,10 @@ test_preset() {
     total=$(sed -n 's/.*tests passed, [0-9]* tests failed out of \([0-9]*\).*/\1/p' "$log")
     [[ -n $total ]] || total=$(sed -n 's/.*tests passed out of \([0-9]*\).*/\1/p' "$log")
     skipped=$(grep -c '(Skipped)' "$log")
+    if [[ $? -gt 1 ]]; then
+        echo "grep failed, so how many tests were skipped is not known"
+        return 1
+    fi
     NOTE="${total:-no} tests"
     [[ -z $exclude ]] || NOTE="$NOTE, leaving out -E '$exclude'"
     if [[ $skipped -gt 0 ]]; then
@@ -254,7 +295,18 @@ test_preset() {
     return "$code"
 }
 
-step_dev_build() { build_preset dev; }
+# --fast optimises, so that the tests run sooner than in the dev preset's Debug build.
+# The programs are linked anew each time, so that one the build no longer makes is missing from
+# the steps that run it, where an old copy would pass them.
+step_dev_build() {
+    rm -f "$DEV_BUILD"/tools/tick_*
+    if [[ $FAST -eq 1 ]]; then
+        cmake --preset dev -B "$DEV_BUILD" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            ${CHECK_CMAKE_ARGS:-} && cmake --build "$DEV_BUILD" --parallel "$JOBS"
+    else
+        build_preset dev
+    fi
+}
 step_dev_test() { test_preset dev "$1"; }
 step_asan_build() { build_preset asan-ubsan; }
 # LeakSanitizer comes with ASan and is off by default on macOS, where a leaking test passed.
@@ -272,7 +324,22 @@ TSAN_LEAVES_OUT='^(Grid/OracleGrid\.|FuzzRegression/BoundSeeds\.|simd_capped_to_
 step_tsan_test() { test_preset tsan "$1" "$TSAN_LEAVES_OUT"; }
 
 step_oracle() {
-    python3 -I scripts/check_oracle.py build/dev/tools/tick_roundtrip
+    python3 -I scripts/check_oracle.py "$DEV_BUILD/tools/tick_roundtrip"
+}
+
+# What the store must do, seen from outside: generated days through the built programs. These
+# tests need nothing a host may lack, so a skipped one, or one expected to fail, fails the step.
+step_acceptance() {
+    TICK_STORE_TOOLS=$DEV_BUILD/tools run_unittests "$1" python3 tests/acceptance/test_*.py ||
+        return 1
+    # -q, since GNU grep refuses to print into the file it reads. It exits 1 if it found nothing,
+    # and above 1 if it could not look.
+    grep -q '^OK (' "$1"
+    case $? in
+        0) echo "an acceptance test was skipped or is expected to fail"; return 1 ;;
+        1) return 0 ;;
+        *) echo "grep failed, so whether a test was skipped is not known"; return 1 ;;
+    esac
 }
 
 # The sources this host does not compile, which clang-tidy therefore cannot see: those of
@@ -305,7 +372,7 @@ tracked_sources() {
     if [[ $(git rev-parse --show-toplevel 2>/dev/null) == "$ROOT" ]]; then
         git ls-files 'src/*.cpp' 'tests/*.cpp' 'fuzz/*.cpp' 'tools/*.cpp' 'bench/*.cpp'
     elif exported_tree; then
-        find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort
+        (set -o pipefail; find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort)
     else
         echo "neither a git work tree nor an exported tree with a COMMIT file, so no sources"
         return 1
@@ -518,8 +585,13 @@ step_check_ties() {
 }
 # render_results.py exits 3 when every check passed but G-3's file could not be tied to the code
 # it judged, for want of git history: an exported tree, or a shallow clone. That is no pass.
+# --fast leaves that tie out and still compares every page with results/: any change to src/
+# breaks the tie until G-3, hours of fuzzing, runs again, so the everyday check would fail on
+# every such branch. The full run and CI's repo job hold it.
 step_render_check() {
-    python3 -I scripts/render_results.py --check
+    local scope=()
+    [[ $FAST -eq 0 ]] || scope=(--pages-only)
+    python3 -I scripts/render_results.py --check ${scope[@]+"${scope[@]}"}
     local code=$?
     NOTE=$(sed -n 's/^fuzz-g3-[0-9a-f]*\.json: ok, //p' "$1" | head -n 1)
     if [[ $code -eq 3 ]]; then
@@ -579,9 +651,22 @@ for step in $STEPS; do
     if [[ $QUICK -eq 1 ]] && quick_skips "$step"; then
         record "$step" SKIP - 0 "--quick"
     else
-        run_step "$step"
+        run_step "$step" 9>&-
     fi
 done
+
+# The selected steps that did not do what the run needs of them: exactly one result each, and that
+# a PASS, or a skip where --no-skips is off. A step whose result went missing counts as failed.
+unmet_steps() {
+    local step status
+    for step in $STEPS; do
+        status=$(status_of "$step")
+        if [[ $status != PASS && ( $status != SKIP || $NO_SKIPS -eq 1 ) ]]; then
+            printf '%s\n' "$step"
+        fi
+    done
+}
+UNMET=$(unmet_steps)
 
 count() {
     awk -F'\t' -v status="$1" '$2 == status { n++ } END { print n + 0 }' "$SUMMARY"
@@ -598,6 +683,16 @@ count() {
     echo "pass $(count PASS), fail $(count FAIL), blocked $(count BLOCKED), skipped $(count SKIP)" \
          "(a skip is not a pass), wall time $((SECONDS - BEGIN))s"
     echo "logs: $LOG_DIR"
+    if [[ $FAST -eq 1 ]]; then
+        echo
+        for step in $UNMET; do
+            case $(status_of "$step") in
+                BLOCKED) echo "FAILED: $step, $(needs "$step") did not pass" ;;
+                *) echo "FAILED: $step, see $LOG_DIR/$step.log" ;;
+            esac
+        done
+        [[ -n $UNMET ]] || echo "FAST CHECK PASSED"
+    fi
 } | tee "$LOG_DIR/summary.txt"
 
-[[ $(count FAIL) -eq 0 && $(count BLOCKED) -eq 0 ]]
+[[ -z $UNMET ]]

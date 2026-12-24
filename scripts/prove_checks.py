@@ -3559,6 +3559,20 @@ FAULTS = (
           "maintenance, which can still be writing under .git when the test removes it",
           CHECK_FAILED, "tests/scripts/test_prove_checks.py: ContentKey.setUp: a repository made "
           "by git init lacks maintenance.auto false"),
+    # The acceptance tests, each failing on a bug a user of the built programs would meet.
+    Fault("acceptance-tracking-top-bit-dropped", "acceptance", "the ITCH store's writer drops the "
+          "top bit of each tracking number, which the oracle step's four small ones never set",
+          CHECK_FAILED, "FAIL: test_a_stored_stream_comes_back_byte_for_byte (__main__.RoundTrip"),
+    Fault("acceptance-window-end-included", "acceptance", "a rows query keeps the messages at "
+          "its window's end, which is outside it, where it decodes a segment whole",
+          CHECK_FAILED,
+          "FAIL: test_answers_equal_a_naive_calculation (__main__.Queries"),
+    Fault("acceptance-block-crc-ignored", "acceptance", "a block whose CRC32C differs is decoded "
+          "all the same", CHECK_FAILED,
+          "FAIL: test_a_flipped_bit_is_refused (__main__.DamagedStore"),
+    Fault("acceptance-cut-store-exits-0", "acceptance", "tick_query exits 0 after a store it "
+          "could not open", CHECK_FAILED,
+          "FAIL: test_a_cut_end_is_refused (__main__.DamagedStore"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
