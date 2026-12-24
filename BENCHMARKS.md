@@ -85,6 +85,10 @@ Ratio does not depend on the host.
 | CR-6 | Order reference columns at most 11.2 bits per value | `Sequence_Number` 35.1% of a 4-byte `int` at zstd 14. 11.2 bits is derived | KX, same page | Same table. Its order-0 entropy is 26.2 bits | Context. A sequence number, not an order reference, and stated in bits because the columns differ in width: ITCH references are 8 bytes. They are the largest byte class in ITCH, 28 to 32% | opened 2026-10-30 |
 | CR-7 | Shares columns at most 3.8 bits per value | `Offer_Size` 11.8% of a 4-byte `int` at zstd 22. 3.8 bits is derived | KX, same page | Same table | Context | opened 2026-10-30 |
 
+CR-2 is judged on QuestDB's table as its queries read it, 22,897,786,880 B on the full day. QuestDB can also convert a day's
+partition to Parquet, which left 5,626,335,232 B after the queries, by the same results file. That form's read-back was not proven
+on the full day, and it is still larger than tick-store's 1,758,240,768 B, so CR-2's verdict is the same against either.
+
 Gorilla XOR on ITCH prices is measured and reported beside CR-4 and CR-5. For scale, published Gorilla on stock doubles is 37.7
 bits/value (ALP Table 4, Stocks-USA), and the original 1.37 bytes per point is on regular monitoring data (see Reference numbers).
 

@@ -486,7 +486,9 @@ The search script and its output are kept with the raw logs, not in the reposito
   to every printed digit on both days.
 - Per-locate streams hurt timestamps. 49% of per-locate values escape to 64 bits, since a stock's gaps are far wider than the
   venue's. Even the best widths for that view, 21, 30 and 36, would cost about 29.6 on the census histograms, half again the
-  file-order figure.
+  file-order figure. So the per-locate row is of buckets tuned for the other order: at 44.476 bits it is 1.74 times the best
+  integer codec there, Stream VByte's delta at 25.488, and at 29.6 it would be about 1.16 times. Gorilla would still lose, but
+  by much less. `scripts/render_writeup.py` makes the 29.6 again from the committed census for the essay (2026-12-24).
 
 **Prices: XOR on the dollar doubles is the worst choice measured.** Add-order prices, `A` and `F`, 118,631,456 and 128,638,557 values:
 
