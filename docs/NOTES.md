@@ -9341,6 +9341,70 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   seconds. A narrowed run can be shorter than that, so the prover now drops the cache before each
   run.
 
+### No order over a query's limits, on either day
+
+2026-12-24. The README says neither day has an order at or over the limits of a query, a price of
+$214,748.3648 or 2^31 shares. Such an order is a raw row of the column form, and a segment that
+holds a raw row of any kind is answered by the exact path (`src/store/itch_query.cpp`), which
+`tick_query` counts in `exact_segments`; the test `ItchQuery.SegmentsWithRawRowsTakeTheExactPath`
+shows it with shares past the limit. So 0 there over a whole day says the day has no such order. I
+fetched both days with `scripts/fetch_data.py`, which verified them, stored each with the `bench`
+build's `tick_roundtrip ingest`, and asked for the share sum, which reads every segment:
+
+```sh
+for day in 12302019 10302019; do
+    build/bench/tools/tick_roundtrip ingest data/$day.NASDAQ_ITCH50 build/$day.tsc \
+        --durability page_cache
+    echo '{"kind": "column_sum"}' | build/bench/tools/tick_query build/$day.tsc --day $day
+done
+```
+
+The answers, less the fields for time, digest and kernels:
+
+```
+"answer":[[268744780,49622539892]],"segments":65,"exact_segments":0,"blocks":37286,"bytes_decoded":80264566,"values_decoded":152004760
+"answer":[[293989079,58137651376]],"segments":71,"exact_segments":0,"blocks":41408,"bytes_decoded":86702466,"values_decoded":168776911
+```
+
+### CI's two steps that wait on a record
+
+2026-12-24. `check-ties` and `render-check` ran in CI's `repo` job, which was red after any change to
+`src/` until hours of runs made the records again, so no branch rule could require it. They are now a
+job of their own, `records`, in the same matrix, on the same hosts and events.
+
+- **Nothing dropped.** The two jobs' lists together are the nine steps `repo` had, each once, and no
+  other job's list changed.
+- **What the split alone left.** In a scratch clone with a comment added to `src/codec/pfor.cpp`,
+  `repo` still failed, on two of `py-scripts`' tests in `test_check_sh.py` that ran the whole
+  `render-check` on this tree. `test_render_check_names_how_the_g3_file_is_tied` now runs it in a
+  checkout with the fuzzed code put back to the G-3 file's commit, and then with a file of it
+  changed, which must fail. The hosted runner's user name is tried with `--pages-only`, which checks
+  the same files and pages: with "the runner" put back in the gate file it still fails.
+- **What a change to `src/` can still ask.** The essay gives the count of source lines, so a change to
+  that count needs `WRITEUP.md` rendered again, one command, or `writeup-check` fails.
+
+### How long the tests and the full check take
+
+2026-12-24. I followed the README's "Build and test" as written on a fresh clone on the M4 Max, but
+with 4 build jobs. Fetching the tools took 2 min 28 s and the `dev` build 26 s. `ctest --preset dev`
+took 94 minutes while other work ran on the machine, tests and stores of this repository among it:
+
+```
+100% tests passed out of 904
+
+Total Test time (real) = 5618.24 sec
+```
+
+3 of the 904 skipped: the 2 `ItchRealDay` tests, as that clone had no data, and one that is for Linux
+alone.
+
+The README gave about 37 minutes for a full run of `scripts/check.sh`, from before the tests grew.
+CI run 51512330871, at `ea7e654`, is the last in which every job ran to its end. Its jobs that make
+up a full run took 19,788 s on Linux and 18,260 s on macOS, added up from their start and end times:
+`unit`, which holds `dev-test`, 5,831 and 7,791 s, the two fuzz jobs 7,529 and 3,480 s, `asan-ubsan`
+3,297 and 3,887 s, and the other four 3,131 and 3,102 s. Only `check-ties` failed, in the two `repo`
+jobs.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from
