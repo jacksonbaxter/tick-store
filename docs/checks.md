@@ -435,11 +435,12 @@ other file, prose too, makes it refuse, and `check-ties` is what holds the recor
 **Which commit a run proved.** GitHub starts `proof.yml` by hand only once the file is on the
 default branch. Until then a run is started by pushing a tag, `proof-<part>-<commit>`, on a commit
 that no branch holds: the proven commit with one file added, `.github/workflows/proof-by-tag.yml`.
-That file is `proof.yml` with these changes and no other: it starts on that tag's push; the two
-inputs are constants, no fault ids and the part; its concurrency group and its artifact are named by
-the part; and its three checkouts have a `ref`, the proven commit's full id. So the run that an
-entry's `ci_run` leads to, `https://github.com/jacksonbaxter/tick-store/actions/runs/<ci_run>`, is
-listed under the tag's commit and not under the entry's `commit`. To check what it proved:
+That file is `proof.yml` with these changes and no other: its name, title and opening comment say
+what it is; it starts on that tag's push; the two inputs are constants, no fault ids and the part;
+its concurrency group and its artifact are named by the part; and its three checkouts have a `ref`,
+the proven commit's full id. So the run that an entry's `ci_run` leads to,
+`https://github.com/jacksonbaxter/tick-store/actions/runs/<ci_run>`, is listed under the tag's
+commit and not under the entry's `commit`. To check what it proved:
 
 - the run's title names the proven commit and the part, and the run's page the tag's commit;
 - `git diff <proven commit> <tag>` shows the one file added, and
