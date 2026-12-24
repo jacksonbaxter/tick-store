@@ -11,6 +11,13 @@ Nobody has published columnar storage of ITCH. No source compares Parquet, Arcti
 whole-file ratio on ITCH is the gzip ratio implied by Nasdaq's own files, 2.31 to 2.34. So almost every target in BENCHMARKS.md is
 context, and the census of the pinned file is the first real measurement this project makes.
 
+### How the sources were read
+
+This is for the figures in `BENCHMARKS.md`. A research subagent opened each source, and the `Checked` column there records that I
+then opened it too and recomputed any derived figure from the raw values. For the page's reference numbers, which are context and no
+target, a research subagent opened each source, and I also opened the TritanDB, KX, ALP, VIREL and datafusion rows, but not Gorilla,
+Lemire, Stream VByte, Agner Fog or TSM-Bench, since no target rests on them.
+
 ### Pinned data
 
 - The reference day is `12302019`, because it is the same data as itch-orderbook, so the comparison between the two projects holds.
@@ -2622,8 +2629,8 @@ into two 128-bit halves, where the Zen 3 source does not.
 
 Between attempts 2 and 3, another job pushed the load to 6.89 for about four minutes, and cpu5
 was fully busy. A check after it found nothing pinned away from cpu5. Long-running host processes,
-among them an interactive agent session, a VPN daemon and a file sync, were last scheduled on
-cpu5 and cpu4. Any of them can take the 6 jiffies of cpu5 that put a 1.1 s case over the limit.
+among them an interactive agent session, were last scheduled on cpu5 and cpu4. Any of them can take
+the 6 jiffies of cpu5 that put a 1.1 s case over the limit.
 That is an observation, not a proven cause. The rule stands. What would get a file is a case long
 enough that a stray jiffy does not count, or a host where cpu5 is reserved (TASKS).
 
@@ -9365,6 +9372,62 @@ The answers, less the fields for time, digest and kernels:
 "answer":[[268744780,49622539892]],"segments":65,"exact_segments":0,"blocks":37286,"bytes_decoded":80264566,"values_decoded":152004760
 "answer":[[293989079,58137651376]],"segments":71,"exact_segments":0,"blocks":41408,"bytes_decoded":86702466,"values_decoded":168776911
 ```
+
+### Two ingests at once, and an ingest onto its own source
+
+2026-12-24, on the M4 Max, with the `dev` build at `8aac29a`. Two made-up days of 400,000 and 500,000
+add orders, ingested at the same moment to one store path with `--segment-records 65536`: in 12
+tries of 12 the first ingest exited 0, the second exited 2 with "cannot finish the store: container:
+commit (I/O error: rename failed with errno 2)", and `verify` refused the published store against
+either day with "bad checksum". `ingest x.itch x.itch` exited 0 and left the store at `x.itch`, whole
+and passing `verify` against a copy of the source, with the source gone. `ingest y.tsc.partial y.tsc`
+exited 0 with a store that passes in the same way, and the source gone; I did not try that one on
+Linux, where a read of a mapped file cut short raises SIGBUS. A symbolic link to the source as the
+store path is replaced by the store, and the source stays. docs/format.md states both defects.
+
+### Refusals no unit test names
+
+2026-12-24, at `8aac29a`. Each string `src/codec`, `src/itch` and `src/store` give an error as its
+field or step was searched for in `tests/unit`, and the hits that are only a comment, a system call
+or part of a longer name were set aside. The names below are left. The display texts of the error
+kinds are not in the list. For each, the coverage of the unit tests, without the real-day, grid and
+bound-seed tests, says whether its line runs, and so does that of a five-minute run of the fuzz
+target for its code, on the M4 Max from the seed files, each clean: container 24,367,829 runs,
+columns 9,119,222, ITCH store 494,650, queries 97,987, stub store 58,881,441 and Gorilla timestamps
+111,810. These runs are not the gate's. No test was added.
+
+- **Run by a unit test that does not assert the name**: `column block size` (`itch_query.cpp:286`),
+  `raw record size` (`itch_segment.cpp:574`), `store section` and `symbols section`
+  (`itch_store_reader.cpp:91`, `:100`), `create` and, for a store in a file, `add block`
+  (`itch_store_writer.cpp:60`, `:83`), `empty payload` and `manifest already there`
+  (`columns.cpp:714`, `:796`), `svb control` (`stream_vbyte.cpp:152`) and `writer already finished`
+  (`stub_store.cpp:209`).
+- **Run by no unit test, reached by a fuzz target**: `value index`, `column trailing bytes`,
+  `column block header` and `plain typed records` (`itch_query.cpp:144`, `:274`, `:281`, `:549`), all
+  by `fuzz_itch_query`.
+- **Reachable, and reached by neither**: `plain raw records` (`itch_query.cpp:571`), by a store whose
+  seek index counts a raw record in a segment its summary calls plain, and `locate run indices`
+  (`itch_store.cpp:742`), by a whole decode of a store with typed records and an empty run directory.
+  I made both stores by hand, and both were refused with that name. `locate run count` and the other
+  `locate run indices` (`itch_store.cpp:700`, `:739`) are reached only by calling
+  `check_run_directory` and `positions_from_runs` alone, as each caller in the store checks the
+  counts first; so called, both refused.
+- **Only by a failing system or a file past a limit, not tried**: `create_directories`
+  (`columns.cpp:792`), `fstat` and `mmap` (`mapped_file.cpp:43`, `:63`), `add section` for a store in
+  a file (`itch_store_writer.cpp:98`), `payload size` (`container.cpp:117`), which needs a payload
+  over 4 GiB, `file size` (`container.cpp:124`, `:154`), which needs a file near 2^64 bytes, and
+  `add block` and `add section` for a store in memory (`itch_store_writer.cpp:88`, `:103`), which pass
+  on those two.
+- **Unreachable, by reading the code, as an earlier check refuses first**: `first timestamp`
+  (`gorilla_timestamps.cpp:117`) and `first word` (`gorilla_xor.cpp:111`), since the block header
+  refuses a payload under 64 bits; `column block values` (`itch_query.cpp:331`), since a decoder that
+  succeeds gives the header's count from the whole block; `record has no row` (`itch_query.cpp:453`),
+  since a raw record of no bytes is refused as `raw length`; `record count` (`itch_segment.cpp:1056`),
+  since opening the store holds the type column's count to the summary's, as two stores made by hand
+  showed; `times without records` (`itch_segment.cpp:1182`), since the metadata refuses a maximum time
+  with no typed record; and `column encoder` (`itch_store.cpp:492`), since the values are held to the
+  column's range before. `sync policy` (`durability.cpp:126`) and `frame stop` (`stub_store.cpp:289`)
+  need a value outside their enumeration.
 
 ### CI's two steps that wait on a record
 

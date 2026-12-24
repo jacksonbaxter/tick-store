@@ -4,8 +4,8 @@ Status: what is done and what is open is in [docs/TASKS.md](docs/TASKS.md#phase-
 
 Every source figure below is a published figure, or
 arithmetic on one, used as a target or as context. The exceptions are the file facts in CR-1 and Data, which come from the downloaded
-files. A research subagent opened each source, and the `Checked` column records that I then opened it too and
-recomputed any derived figure from the raw values.
+files. Each source was opened, and the `Checked` column records that it was opened a second time and any derived figure
+recomputed from the raw values. [docs/NOTES.md](docs/NOTES.md#how-the-sources-were-read) says how they were read.
 
 Full evidence, with quotes and locations, is in `research/evidence/`.
 
@@ -210,8 +210,8 @@ measured at `ede0176` is identical.
 
 ## Reference numbers
 
-These are context only. They are recorded so the write-up can cite them, and are not targets. A research subagent opened each
-source. I also opened the TritanDB, KX, ALP, VIREL and datafusion rows, but not Gorilla, Lemire, Stream VByte,
+These are context only. They are recorded so the write-up can cite them, and are not targets. Each source was opened.
+The TritanDB, KX, ALP, VIREL and datafusion rows were opened a second time, but not Gorilla, Lemire, Stream VByte,
 Agner Fog or TSM-Bench, since no target rests on them.
 
 | Value | Counted | Source | Measured on |
@@ -240,12 +240,15 @@ code it traces to, is `research/evidence/code-quality.md` section 16.
   arithmetic that cannot overflow; allocations bounded before trusting a count; exact count or an error; truncation at every byte
   length raises; unknown ids and widths rejected.
 - **On-disk format (F1-F7)**: fixed header with magic, version and size; explicit little-endian; per-block CRC32C verified by
-  default; one codec registry with retired ids reserved; old files stay readable; golden bytes both ways; incomplete files detected.
+  default; one codec registry with retired ids reserved; old files of a released format stay readable; golden bytes both ways;
+  incomplete files detected. Versions 1 and 2 of the ITCH store were never released, and are not read
+  ([docs/store.md](docs/store.md#sections)).
 - **API (A1-A3)**: spans and `[[nodiscard]]` results; a written over-read contract; view lifetimes tied to the mapping.
 - **SIMD (S1-S7)**: forcible scalar path; one shared prolog, kernel and tail driver; exact-size buffers under ASan; every width,
   offset and tail per kernel; a direct scalar-vs-kernel `memcmp`; no silent skips; no typed unaligned loads.
-- **Tests (T1-T4)**: one corrupt fixture per validated field; bit-exact float comparison; boundary lists at every bucket edge;
-  encoded size pinned.
+- **Tests (T1-T4)**: corrupt fixtures for the validated fields, but for those
+  [docs/NOTES.md](docs/NOTES.md#refusals-no-unit-test-names) lists as named by no unit test; bit-exact float comparison; boundary
+  lists at every bucket edge; encoded size pinned.
 - **Fuzzing (Z1-Z7)**: raw bytes reach decoders below the checksum; decode, re-encode, compare oracle; memory capped; seeds from the
   real encoder; reach measured; crashers become tests; at least 4 minutes per target on each change.
 - **CI (C1-C2)**: ASan and UBSan with no recover on all tests; TSan on concurrent tests; warnings as errors; every matrix axis
