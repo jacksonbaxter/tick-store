@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index c35746b..520c3a3 100644
+index 94aafaa..4b3c03b 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -180,7 +180,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
+@@ -208,7 +208,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
      """Why an entry does not prove its fault, judged from its fields, not from its verdict's
      word alone."""
      problems = []
@@ -10,4 +10,4 @@ index c35746b..520c3a3 100644
 +    if not entry.get("fingerprint"):
          problems.append(f"its fingerprint is {entry.get('fingerprint')!r}, and the fault's is "
                          f"{fingerprint!r} now")
-     for field, value in (("check", fault.check), ("expected_exit", fault.expected_exit),
+     for field, value in (("check", fault.check), ("what", fault.what),

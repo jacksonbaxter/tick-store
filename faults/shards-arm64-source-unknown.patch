@@ -1,10 +1,10 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index c35746b..7be6749 100644
+index 94aafaa..7e5829b 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -43,7 +43,7 @@ import prove_checks  # noqa: E402
- PROVER = Path(__file__).resolve().parent / "prove_checks.py"
- RUNNERS = {"linux": "ubuntu-24.04", "macos": "macos-15"}
+@@ -50,7 +50,7 @@ PLATFORMS = {"linux": "Linux x86_64", "macos": "Darwin arm64"}
+ # Tests ctest runs at once in a shard. Each is a process of its own, as when it runs alone.
+ TEST_JOBS = 4
  # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
 -ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp", "src/store/crc32c_armv8.cpp"}
 +ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp"}

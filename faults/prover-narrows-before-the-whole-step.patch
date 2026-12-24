@@ -1,9 +1,9 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 9953333..dbc7b40 100644
+index fc49fc2..f69c48a 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4126,7 +4126,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False):
-         "baseline_passed": False,
+@@ -4202,7 +4202,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
+         "in_clean_log": None,
          "verdict": "NOT RUN",
      }
 -    if narrowed_to and not may_narrow:

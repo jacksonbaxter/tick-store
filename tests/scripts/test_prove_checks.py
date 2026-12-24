@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -472,6 +473,59 @@ class ContentKey(unittest.TestCase):
         self.assertEqual(prove.load_results(self.key()), {})
 
 
+class CleanLog(unittest.TestCase):
+    """ctest names the tests that pass as well as those that fail, so a fault that broke another
+    test than its own was once PROVEN by its own test's name on a line that said Passed."""
+
+    CLEAN = "1/2 Test #1: Suite.Named ....   Passed\n2/2 Test #2: Suite.Other ....   Passed\n"
+    FAULTED = ("1/2 Test #1: Suite.Named ....   Passed\n2/2 Test #2: Suite.Other ....***Failed\n"
+               "The following tests FAILED:\n\t  2 - Suite.Other (Failed)\n")
+
+    def prove(self, expected_string, clean, faulted):
+        fault = prove.Fault("example", "dev-test", "an example", 8, expected_string)
+        runs = [run_of(0, "PASS", 0, clean), run_of(1, "FAIL", 8, faulted)]
+        with unittest.mock.patch.multiple(
+                prove, run_check=lambda *a: runs.pop(0), clean_tree=lambda: None,
+                apply_fault=lambda fault: None, revert_fault=lambda fault: None,
+                fingerprint=lambda fault: "f" * 12):
+            return prove.prove(fault, Path("raw"))
+
+    def test_an_expected_string_already_in_the_clean_log_proves_nothing(self):
+        for expected in ("Suite.Named", "Suite.Other"):
+            with self.subTest(expected=expected):
+                entry = self.prove(expected, self.CLEAN, self.FAULTED)
+                self.assertEqual(entry["verdict"], "WRONG REASON: the expected string is in the "
+                                                   "clean run's log")
+                self.assertIs(entry["in_clean_log"], True)
+
+    def test_another_tests_failure_is_not_the_named_tests(self):
+        entry = self.prove("Suite.Named (Failed)", self.CLEAN, self.FAULTED)
+        self.assertIn("WRONG REASON", entry["verdict"])
+        entry = self.prove("Suite.Other (Failed)", self.CLEAN, self.FAULTED)
+        self.assertEqual((entry["verdict"], entry["in_clean_log"]), ("PROVEN", False))
+
+    def test_a_ctest_fault_that_names_a_test_names_its_failure(self):
+        bare = [fault.id for fault in prove.FAULTS if fault.check in prove.CTEST_STEPS
+                and re.fullmatch(r"\w+\.\w+(/\w+)?", fault.expected_string)]
+        self.assertEqual(bare, [])
+
+    def test_tests_run_at_once_only_where_asked_and_only_in_ctest_steps(self):
+        for check, jobs, level in (("dev-test", 4, "4"), ("dev-test", 1, None),
+                                   ("py-scripts", 4, None)):
+            with self.subTest(check=check, jobs=jobs):
+                seen = []
+
+                def run(command, **options):
+                    seen.append(options["env"].get("CTEST_PARALLEL_LEVEL"))
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                raw = SCRATCH_ROOT / "raw"
+                with unittest.mock.patch.multiple(prove, run=run, drop_bytecode=lambda: None,
+                                                  read_summary=lambda folder: {}), \
+                        unittest.mock.patch.dict(os.environ, {"CTEST_PARALLEL_LEVEL": "9"}):
+                    prove.run_check(dataclasses.replace(FAULT, check=check), (), "clean", raw, jobs)
+                self.assertEqual(seen, [level])
+
+
 NARROWED = prove.Fault("narrowed", "py-scripts", "an example", 1,
                        "FAIL: test_the_expected_failure_is_proven (__main__.Verd")
 THIS_FILE = "tests/scripts/test_prove_checks.py"
@@ -485,7 +539,7 @@ class Narrowing(unittest.TestCase):
         """prove() on a fault with these runs of its step, and the arguments each was given."""
         given = []
 
-        def run_check(fault, arguments, label, raw_folder):
+        def run_check(fault, arguments, label, raw_folder, test_jobs=1):
             given.append(arguments)
             return results[len(given) - 1]
         with unittest.mock.patch.multiple(
@@ -535,7 +589,8 @@ class Narrowing(unittest.TestCase):
         self.assertEqual(given, [])
         self.assertFalse(prove.is_proven(entry), entry)
 
-    def run_main(self, record, *arguments, whole_step=True):
+    def run_main(self, record, *arguments, whole_step=True, commit="0123456789ab",
+                 actions="true"):
         """main() over FAULTS of one narrowed fault under two ids, with each step's run made up:
         its exit code, the times the whole step ran clean, and the record written."""
         faults = (NARROWED, dataclasses.replace(NARROWED, id="narrowed-too"))
@@ -545,7 +600,7 @@ class Narrowing(unittest.TestCase):
             clean_runs.append(raw_root)
             return whole_step
 
-        def run_check(fault, arguments, label, raw_folder):
+        def run_check(fault, arguments, label, raw_folder, test_jobs=1):
             return (run_of(0, "PASS", 0, "") if label == "baseline"
                     else run_of(1, "FAIL", 1, NARROWED.expected_string))
         nothing = dict.fromkeys(("clear_git_variables", "require_clean_tree", "prepare_tree",
@@ -555,8 +610,10 @@ class Narrowing(unittest.TestCase):
                 apply_fault=lambda fault: None, revert_fault=lambda fault: None,
                 compiler_name=lambda: "a compiler", content_key=lambda: "sha256:" + "a" * 64,
                 source_commit=lambda: "0123456789ab", fingerprint=lambda fault: "f" * 12,
-                OUTPUT=prove.OUTPUT, **nothing), \
-                unittest.mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}), \
+                git_in=lambda root, *arguments: commit + "0" * 28, OUTPUT=prove.OUTPUT,
+                **nothing), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7",
+                                                      "GITHUB_ACTIONS": actions}), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = prove.main(["--record", str(record), "--raw-logs", str(record.parent),
                                "--shard", "linux-01", *arguments])
@@ -571,7 +628,8 @@ class Narrowing(unittest.TestCase):
     def test_the_whole_step_runs_clean_once_and_the_record_says_where(self):
         code, clean_runs, record = self.run_main(self.scratch_record(), "--narrow")
         self.assertEqual((code, clean_runs), (0, 1))
-        where = {"platform": f"{prove.platform.system()} {prove.platform.machine()}",
+        where = {"commit": "0123456789ab",
+                 "platform": f"{prove.platform.system()} {prove.platform.machine()}",
                  "compiler": "a compiler", "ci_run": "7", "shard": "linux-01"}
         self.assertEqual(record["whole_step_clean"],
                          [{"check": "py-scripts", "passed": True, **where}])
@@ -595,6 +653,20 @@ class Narrowing(unittest.TestCase):
         self.assertEqual((code, clean_runs), (0, 0))
         self.assertEqual([entry["narrowed_to"] for entry in whole["faults"]], [None, None])
 
+    def test_a_narrowed_proof_of_another_commit_is_made_again_after_the_whole_step(self):
+        # The whole step reads the faults and the prover, which the content key leaves out.
+        path = self.scratch_record()
+        self.run_main(path, "--narrow")
+        code, clean_runs, record = self.run_main(path, "--narrow", commit="ba9876543210")
+        self.assertEqual((code, clean_runs), (0, 1))
+        self.assertEqual({entry["commit"] for entry in record["faults"]}, {"ba9876543210"})
+
+    def test_a_run_id_outside_github_actions_is_not_recorded_as_ci(self):
+        for actions in ("", "false"):
+            with self.subTest(actions=actions):
+                _, _, record = self.run_main(self.scratch_record(), "--narrow", actions=actions)
+                self.assertEqual({entry["ci_run"] for entry in record["faults"]}, {None})
+
     def test_the_record_says_how_many_did_not_run_the_whole_step(self):
         entries = {NARROWED.id: {"fault_id": NARROWED.id, "narrowed_to": THIS_FILE},
                    FAULT.id: {"fault_id": FAULT.id, "narrowed_to": None}}
@@ -604,6 +676,16 @@ class Narrowing(unittest.TestCase):
             del entries[NARROWED.id]
             said = prove.record_of("key", "commit", entries, [])["statement"]
             self.assertNotIn("whole step", said)
+
+    def test_the_record_says_where_tests_ran_at_once(self):
+        entries = {FAULT.id: {"fault_id": FAULT.id, "test_jobs": 4},
+                   NARROWED.id: {"fault_id": NARROWED.id, "test_jobs": None}}
+        with unittest.mock.patch.object(prove, "FAULTS", (FAULT, NARROWED)):
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertIn("In 1 of these 2 runs ctest ran up to 4 tests at once", said)
+            entries[FAULT.id]["test_jobs"] = 1
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertNotIn("at once", said)
 
     def test_the_record_says_how_many_runs_ci_did_not_make(self):
         entries = {FAULT.id: {"fault_id": FAULT.id, "ci_run": None},

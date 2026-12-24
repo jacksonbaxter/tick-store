@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 94aafaa..a9629cd 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -193,7 +193,7 @@ def place_problems(entry, shard):
+                 "CI run and shard it was made"]
+     problems = []
+     run = entry["ci_run"]
+-    if run is not None and not (isinstance(run, str) and re.fullmatch("[1-9][0-9]*", run)):
++    if run and not (isinstance(run, str) and re.fullmatch("[1-9][0-9]*", run)):
+         problems.append(f"its ci_run is {run!r}, neither a run id nor null")
+     if shard is not None:
+         platform = PLATFORMS[shard.partition("-")[0]]

@@ -1,13 +1,13 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index c35746b..9317c2f 100644
+index 94aafaa..b96f873 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -204,7 +204,7 @@ def entry_problems(entry, fault, fingerprint, clean_places):
-         if entry["narrowed_to"] != narrowed_file(fault):
-             problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
-                             f"{narrowed_file(fault)!r}")
--        if place_of(entry) not in clean_places:
-+        if not clean_places:
-             problems.append("it was narrowed, and its record has no clean run of the whole step "
-                             "from the same place")
-     return problems
+@@ -234,7 +234,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
+     elif entry["narrowed_to"] != narrowed_file(fault):
+         problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
+                         f"{narrowed_file(fault)!r}")
+-    elif entry["narrowed_to"] is not None and place_of(entry) not in clean_places:
++    elif entry["narrowed_to"] is not None and not clean_places:
+         problems.append("it was narrowed, and its record has no clean run of the whole step from "
+                         "the same shard and commit")
+     if "test_jobs" not in entry:

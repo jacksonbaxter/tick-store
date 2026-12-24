@@ -21,9 +21,12 @@ Mac with the pinned tools, and its entries then say that no CI run made them.
 join makes one record of the shards' records, or of the committed record and the last fault's. It
 judges each entry again from what it holds, and refuses, with every reason, exit 1 and nothing
 written: a record of another schema or content key; an entry whose fingerprint or fields are not
-the listed fault's now, that is not proven, or that does not say where it was made; a fault
-proven twice, not at all, or not asked for; and a narrowed entry that names another file than the
-fault's, or whose shard has no clean run of the whole step. Faults of LEFT_FOR_LAST may be
+the listed fault's now, that is not proven, whose expected string its clean run's log held, or
+that does not say where it was made; an entry of another shard or platform than the split gives
+its fault; a fault proven twice, not at all, or not asked for; entries of different commits; an
+entry narrowed otherwise than its fault is; and a narrowed one with no clean run of the whole step
+from its own shard and commit. What it cannot check is a record's own word: that the runs were
+made, and in the CI run they name. Faults of LEFT_FOR_LAST may be
 missing, and the record then names them. With --only or --host it joins those faults alone, and
 will not write that over the committed record; what it writes can be joined with the rest later.
 
@@ -33,6 +36,7 @@ Standard library only.
 import argparse
 import functools
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +46,9 @@ import prove_checks  # noqa: E402
 
 PROVER = Path(__file__).resolve().parent / "prove_checks.py"
 RUNNERS = {"linux": "ubuntu-24.04", "macos": "macos-15"}
+PLATFORMS = {"linux": "Linux x86_64", "macos": "Darwin arm64"}
+# Tests ctest runs at once in a shard. Each is a process of its own, as when it runs alone.
+TEST_JOBS = 4
 # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
 ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp", "src/store/crc32c_armv8.cpp"}
 
@@ -53,7 +60,7 @@ MOST_SHARDS = {"linux": 18, "macos": 2}
 # Rough seconds of one run of a whole step on a hosted Linux runner, from the CI run 48210919574
 # and this workflow's pilots, 51444224085 and 51448021059. They only balance the shards: no
 # verdict or claim reads them.
-STEP_SECONDS = {"dev-test": 5300, "asan-test": 4200, "tsan-test": 1500, "coverage": 500,
+STEP_SECONDS = {"dev-test": 3000, "asan-test": 1500, "tsan-test": 600, "coverage": 500,
                 "py-scripts": 290, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
 FUZZ_RUN_SECONDS = 50
 FILTERED_TEST_SECONDS = 30
@@ -173,40 +180,65 @@ def matrix(shards):
 
 
 def place_of(item):
-    return tuple(item.get(field) for field in ("platform", "compiler", "ci_run", "shard"))
+    return tuple(item.get(field) for field in ("commit", "platform", "compiler", "ci_run",
+                                               "shard"))
 
 
-def entry_problems(entry, fault, fingerprint, clean_places):
+def place_problems(entry, shard):
+    """What is wrong with where an entry says it was made, for a fault the split gives this
+    shard, or None for one left for last, which may be proven anywhere."""
+    if not (entry.get("commit") and entry.get("platform") and entry.get("compiler")
+            and {"ci_run", "shard"} <= set(entry)):
+        return ["it does not say at what commit, on what platform, with what compiler and in what "
+                "CI run and shard it was made"]
+    problems = []
+    run = entry["ci_run"]
+    if run is not None and not (isinstance(run, str) and re.fullmatch("[1-9][0-9]*", run)):
+        problems.append(f"its ci_run is {run!r}, neither a run id nor null")
+    if shard is not None:
+        platform = PLATFORMS[shard.partition("-")[0]]
+        if entry["shard"] != shard:
+            problems.append(f"it was made in shard {entry['shard']!r}, not in {shard!r}")
+        if entry["platform"] != platform:
+            problems.append(f"it was made on {entry['platform']!r}, not on {platform!r}")
+    return problems
+
+
+def entry_problems(entry, fault, fingerprint, clean_places, shard):
     """Why an entry does not prove its fault, judged from its fields, not from its verdict's
     word alone."""
     problems = []
     if entry.get("fingerprint") != fingerprint:
         problems.append(f"its fingerprint is {entry.get('fingerprint')!r}, and the fault's is "
                         f"{fingerprint!r} now")
-    for field, value in (("check", fault.check), ("expected_exit", fault.expected_exit),
+    for field, value in (("check", fault.check), ("what", fault.what),
+                         ("kind", "patch" if prove_checks.patch_of(fault) else "mutation"),
+                         ("expected_exit", fault.expected_exit),
                          ("expected_string", fault.expected_string)):
         if entry.get(field) != value:
             problems.append(f"its {field} is {entry.get(field)!r}, not the fault's {value!r}")
     matched = fault.expected_string or None
     if (entry.get("control", False) is not fault.control or not prove_checks.is_proven(entry)
             or entry.get("baseline_passed") is not True
+            or entry.get("in_clean_log") is not False
             or entry.get("actual_exit") != fault.expected_exit
             or entry.get("matched_string") != matched):
         problems.append(f"not proven: {entry.get('verdict')!r}, baseline passed "
-                        f"{entry.get('baseline_passed')!r}, exit {entry.get('actual_exit')!r}, "
+                        f"{entry.get('baseline_passed')!r}, expected string in its log "
+                        f"{entry.get('in_clean_log')!r}, exit {entry.get('actual_exit')!r}, "
                         f"matched {entry.get('matched_string')!r}")
-    if not (entry.get("platform") and entry.get("compiler") and {"ci_run", "shard"} <= set(entry)):
-        problems.append("it does not say on what platform, with what compiler and in what CI run "
-                        "and shard it was made")
+    problems += place_problems(entry, shard)
+    # A shard narrows every fault it can, so a null there is not one of its entries.
     if "narrowed_to" not in entry:
         problems.append("it does not say whether it ran the whole step")
-    elif entry["narrowed_to"] is not None:
-        if entry["narrowed_to"] != narrowed_file(fault):
-            problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
-                            f"{narrowed_file(fault)!r}")
-        if place_of(entry) not in clean_places:
-            problems.append("it was narrowed, and its record has no clean run of the whole step "
-                            "from the same place")
+    elif entry["narrowed_to"] != narrowed_file(fault):
+        problems.append(f"it was narrowed to {entry['narrowed_to']!r}, not to "
+                        f"{narrowed_file(fault)!r}")
+    elif entry["narrowed_to"] is not None and place_of(entry) not in clean_places:
+        problems.append("it was narrowed, and its record has no clean run of the whole step from "
+                        "the same shard and commit")
+    if "test_jobs" not in entry:
+        problems.append("it does not say how many tests ran at once")
     return problems
 
 
@@ -214,6 +246,9 @@ def join(records, chosen, key, fingerprints):
     """(entries by fault id, clean runs of the whole step, problems) of (name, document) pairs."""
     entries, clean_runs, problems = {}, [], []
     by_id = {fault.id: fault for fault in chosen}
+    planned = {fault: shard for shard, ids in split(
+        [fault for fault in chosen if fault.id not in prove_checks.LEFT_FOR_LAST]).items()
+        for fault in ids}
     for name, document in records:
         if not isinstance(document, dict) or document.get("schema") != prove_checks.SCHEMA:
             problems.append(f"{name}: not a record of the schema {prove_checks.SCHEMA}")
@@ -236,10 +271,16 @@ def join(records, chosen, key, fingerprints):
                 continue
             entries[fault.id] = entry
             problems += [f"{name}: {fault.id}: {problem}" for problem in
-                         entry_problems(entry, fault, fingerprints[fault.id], clean_places)]
+                         entry_problems(entry, fault, fingerprints[fault.id], clean_places,
+                                        planned.get(fault.id))]
     missing = [fault.id for fault in chosen if fault.id not in entries]
     if missing:
         problems.append(f"{len(missing)} faults have no entry: {', '.join(missing)}")
+    # The faults, the prover and the pages are outside the content key, and the whole step reads
+    # them. A fault left for last comes after the commit of the record itself.
+    commits = {str(entry.get("commit")) for fault, entry in entries.items() if fault in planned}
+    if len(commits) > 1:
+        problems.append(f"entries of different commits: {', '.join(sorted(commits))}")
     return entries, clean_runs, problems
 
 
@@ -308,8 +349,9 @@ def main(argv=None):
     if args.shard not in shards:
         raise SystemExit(f"proof_shards: no shard {args.shard}: {', '.join(shards)}")
     raw_logs = ("--raw-logs", str(args.raw_logs)) if args.raw_logs else ()
-    return run_prover("--narrow", "--record", str(args.record), "--shard", args.shard, "--only",
-                      ",".join(shards[args.shard]), *raw_logs).returncode
+    return run_prover("--narrow", "--test-jobs", str(TEST_JOBS), "--record", str(args.record),
+                      "--shard", args.shard, "--only", ",".join(shards[args.shard]),
+                      *raw_logs).returncode
 
 
 if __name__ == "__main__":

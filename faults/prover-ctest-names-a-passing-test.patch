@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index fc49fc2..849d960 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -914,7 +914,7 @@ FAULTS = (
+           "refusing a block entry whose reserved field is not zero, so a file the writer cannot "
+           "make is accepted", EXIT_LIBFUZZER, "check_container:", arguments=FUZZ_ARGUMENTS),
+     Fault("container-block-crc-skipped", "dev-test", "a block lookup stops checking the "
+-          "block's CRC32C", EXIT_CTEST, "ContainerBlock.RefusesAPayloadWhoseCrcDiffers (Failed)",
++          "block's CRC32C", EXIT_CTEST, "ContainerBlock.RefusesAPayloadWhoseCrcDiffers",
+           arguments=("--test-regex", "ContainerBlock")),
+     Fault("container-footer-offset-bound", "dev-test", "the trailer's footer offset bound is off "
+           "by one, refusing a footer that ends exactly at the trailer", EXIT_CTEST,

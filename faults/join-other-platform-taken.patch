@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 94aafaa..a72988c 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -199,7 +199,7 @@ def place_problems(entry, shard):
+         platform = PLATFORMS[shard.partition("-")[0]]
+         if entry["shard"] != shard:
+             problems.append(f"it was made in shard {entry['shard']!r}, not in {shard!r}")
+-        if entry["platform"] != platform:
++        if entry["platform"] not in PLATFORMS.values():
+             problems.append(f"it was made on {entry['platform']!r}, not on {platform!r}")
+     return problems
+ 

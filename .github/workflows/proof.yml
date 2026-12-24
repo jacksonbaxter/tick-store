@@ -1,5 +1,5 @@
-# The fault proof of scripts/prove_checks.py, in parallel jobs. It is long, about three hours, so
-# it starts only by hand, never on a push:
+# The fault proof of scripts/prove_checks.py, in parallel jobs. It takes hours, so it starts only
+# by hand, never on a push:
 #
 #     gh workflow run proof.yml --ref <branch>                  the Linux shards
 #     gh workflow run proof.yml --ref <branch> -f host=macos    the arm64 shard, on its own
@@ -36,7 +36,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: proof-${{ github.ref }}
+  # The host is in it, so a macOS run that never gets a runner holds up no Linux one.
+  group: proof-${{ github.ref }}-${{ inputs.host }}
   cancel-in-progress: false
 
 env:
@@ -69,8 +70,8 @@ jobs:
     name: ${{ matrix.shard }}
     needs: plan
     runs-on: ${{ matrix.runner }}
-    # The longest shard is one fault of the whole dev-test step, about three hours.
-    timeout-minutes: 270
+    # GitHub ends a job at six hours. proof_shards.py's budgets leave each shard half of this.
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       # What GitHub gives one account. proof_shards.py makes at most 2 macOS shards.

@@ -1,10 +1,10 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 9953333..a32ffe7 100644
+index fc49fc2..b967600 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4188,7 +4188,7 @@ def record_of(key, commit, entries, clean_runs):
-                       "in each run that did so, as whole_step_clean lists; it was not run whole "
-                       "with those faults applied.")
+@@ -4279,7 +4279,7 @@ def record_of(key, commit, entries, clean_runs):
+                       f"{max(at_once)} tests at once, clean and faulted alike, where check.sh runs "
+                       "them one at a time.")
      local = sum(1 for entry in ordered if "ci_run" in entry and entry["ci_run"] is None)
 -    if local:
 +    if local == len(ordered) > 1:
