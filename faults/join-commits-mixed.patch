@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..bb08226 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -295,7 +295,7 @@ def join(records, chosen, key, fingerprints):
+     if missing:
+         more = f" and {len(missing) - 20} more" if len(missing) > 20 else ""
+         problems.append(f"{len(missing)} faults have no entry: {', '.join(missing[:20])}{more}")
+-    for commit in sorted({str(entry.get("commit")) for entry in entries.values()}):
++    for commit in sorted({str(entry.get("commit")) for entry in entries.values()})[:1]:
+         if why := prove_checks.changed_beside_the_record(commit):
+             problems.append(f"entries made at commit {commit}, not HEAD's: {why}")
+     return entries, clean_runs, problems

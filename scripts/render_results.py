@@ -4589,18 +4589,49 @@ def render_proofs(path, prover=None):
     if controls:
         parts.append(f"{len(controls)} control{'s' if len(controls) != 1 else ''}, a change that "
                      f"no check may notice, {proof_verdicts(controls, True)}")
-    platform = document.get("platform")
-    where = f" on {platform}" if isinstance(platform, str) and platform else ""
+    # A record before schema 3 has one platform for all its runs; since then each run names its.
+    platforms = [entry["platform"] for entry in entries if entry.get("platform")]
+    counts = sorted(((platforms.count(name), name) for name in set(platforms)), reverse=True)
+    where = f" on {document['platform']}" if document.get("platform") else ""
+    if len(counts) == 1:
+        where = f" on {counts[0][1]}"
+    elif counts:
+        where = ", " + " and ".join(f"{count:,} on {name}" for count, name in counts)
     runs = f"{len(entries)} run{'s' if len(entries) != 1 else ''}"
     text = (f"`{PROOFS_FILE.as_posix()}` holds {runs}, made at source commit `{commit[:7]}`"
             f"{where}: {', and '.join(parts)}.")
+    partial = [entry for entry in entries if entry.get("whole_step") is False]
+    narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
+    if partial:
+        text += (f" {counted_with(len(partial), 'run')} of these "
+                 f"{'was' if len(partial) == 1 else 'were'} of part of a step, not the whole.")
+    if narrowed:
+        text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
+                 "holds the test the fault names, clean and then faulted, not the whole "
+                 "`py-scripts` step, which ran whole on the clean tree once in each job that did "
+                 "so.")
+    filtered = len(partial) - narrowed
+    if filtered:
+        text += (f" {counted_with(filtered, 'fault')} of these ran only the tests or source files "
+                 f"that {'its' if filtered == 1 else 'their'} `arguments` "
+                 f"{'names' if filtered == 1 else 'name'}, clean and then faulted")
+        others = sum(1 for entry in partial if entry.get("fault_arguments"))
+        text += (f", but for the faulted run of {others:,}, which was of what "
+                 f"{'its' if others == 1 else 'their'} `fault_arguments` "
+                 f"{'names' if others == 1 else 'name'}." if others else ".")
+    local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
+    if local:
+        text += (f" {counted_with(local, 'run')} of these "
+                 f"{'was' if local == 1 else 'were'} made on a machine outside CI.")
     if prover is not None:
         listed, listed_controls = listed_faults(Path(prover).read_text(encoding="utf-8"))
         proven = {entry.get("fault_id") for entry in faults if entry.get("verdict") == "PROVEN"}
         held = {entry.get("fault_id") for entry in faults}
         still = sum(1 for fault in listed if fault in proven)
         unproven = sum(1 for fault in listed if fault in held and fault not in proven)
-        unrun = sum(1 for fault in listed if fault not in held)
+        last = [fault for fault in document.get("left_for_last") or []
+                if fault in listed and fault not in held]
+        unrun = sum(1 for fault in listed if fault not in held and fault not in last)
         text = (f"`{PROVER_FILE.as_posix()}` lists {counted_with(len(listed), 'fault')} and "
                 f"{counted_with(len(listed_controls), 'control')} now. {text} Of the "
                 f"{len(proven):,} faults it proves, {still:,} "
@@ -4608,6 +4639,9 @@ def render_proofs(path, prover=None):
         if unproven:
             text += (f" {counted_with(unproven, 'listed fault')} "
                      f"{'has' if unproven == 1 else 'have'} a run there that did not prove it.")
+        if last:
+            text += (f" {', '.join(f'`{fault}`' for fault in last)} has no run there yet: its "
+                     "step passes only once this record is committed, so it is proven last.")
         if unrun:
             text += (f" The other {counted_with(unrun, 'listed fault')} "
                      f"{'has' if unrun == 1 else 'have'} no run in that record yet: each added "

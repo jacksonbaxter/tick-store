@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..d1221fd 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -252,7 +252,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
+     arguments = prove_checks.arguments_of(fault, narrowed_file(fault))
+     for field, value in (("arguments", list(arguments)),
+                          ("fault_arguments", list(fault.fault_arguments)),
+-                         ("whole_step", prove_checks.runs_whole_step(arguments))):
++                         ):
+         if entry.get(field) != value:
+             problems.append(f"its {field} is {entry.get(field)!r}, not {value!r}")
+     if "test_jobs" not in entry:

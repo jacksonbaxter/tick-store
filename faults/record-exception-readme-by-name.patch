@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..ff2baa6 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4091,7 +4091,7 @@ def changed_beside_the_record(commit):
+             return f"changed since: {', '.join(other)}"
+         then, now = (without_proofs_paragraph(committed_text(at, "README.md"))
+                      for at in (commit, "HEAD"))
+-        if then != now:
++        if not then:
+             return "changed since: README.md, outside the paragraph made from the record"
+         if edited := git_in(REPO_ROOT, "status", "--porcelain", "--untracked-files=no"):
+             return f"the work tree is not HEAD's, so its pages cannot be made again: {edited}"

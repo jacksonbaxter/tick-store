@@ -265,6 +265,8 @@ NOT_IDS = (
     ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "the Python setup action's commit, pinned in "
                                                  "the workflow and in a fault patch of it"),
     ("7aa1a2a3", "the text of a column file in a unit test's fixture"),
+    ("9000827ccba6bdab643e8b6fd33ac0654aef8333", "the artifact download action's commit, pinned "
+                                                 "in the proof's workflow"),
     ("abc1234", "a made-up commit in the store results' fixtures"),
     ("aefe859", "a blob id on an index line of the patch that "
                 "faults/prover-patch-stale.patch carries inside it"),

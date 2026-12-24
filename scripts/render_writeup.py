@@ -1009,7 +1009,8 @@ def listed_faults(text, name):
 
 def prover(spec, context):
     """What the prover's record says of the faults the prover lists: "listed", the faults with
-    no control; "covered", those the record holds; "proven", those it holds as PROVEN; and
+    no control; "covered", those the record holds; "proven", those it holds as PROVEN;
+    "narrowed", those it holds that ran part of their step, not the whole; and
     "controls_passed", whether every control it holds went unnoticed, as a control must."""
     faults, controls = listed_faults(source_text(context, spec["source"]), context.name)
     document = context.need_document("prover")
@@ -1024,13 +1025,17 @@ def prover(spec, context):
         return sum(1 for fault in faults if fault in entries)
     if wanted == "proven":
         return sum(1 for fault in faults if entries.get(fault) == "PROVEN")
+    if wanted == "narrowed":
+        on_part = {item.get("fault_id") for item in walk(document, ["faults"])
+                   if isinstance(item, dict) and item.get("whole_step") is False}
+        return sum(1 for fault in faults if fault in on_part)
     if wanted == "controls_passed":
         held = [entries[control] for control in controls if control in entries]
         if not held:
             raise Refused(f"{show(context.name)}: the record holds no control")
         return all(verdict == "UNDETECTED" for verdict in held)
-    raise Refused(f"{show(context.name)}: prover counts listed, covered, proven or "
-                  "controls_passed, not {wanted!r}")
+    raise Refused(f"{show(context.name)}: prover counts listed, covered, proven, "
+                  "narrowed or controls_passed, not {wanted!r}")
 
 
 def flagged(reads, context):

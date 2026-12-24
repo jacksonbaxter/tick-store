@@ -29,6 +29,8 @@
 #   --only a,b,c      run these steps, plus the build each one needs
 #   --test-regex RE   run only the ctest tests that match
 #   --tidy-files a,b  run clang-tidy on these repo-relative files only
+#   --py-files a,b    run only these of py-scripts' own test files, repo-relative; a file that
+#                     is not one of them fails the step. Its note in the summary names them
 #   --list            print the step names
 #
 # CHECK_CMAKE_ARGS holds extra arguments for each configure, ACTIONLINT a path to the
@@ -75,6 +77,7 @@ LOG_DIR=${CHECK_LOG_DIR:-$ROOT/build/check}
 ONLY=
 TEST_REGEX=
 TIDY_FILES=
+PY_FILES=
 
 usage() {
     sed -n '2,/^# actionlint binary/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
@@ -98,6 +101,7 @@ while [[ $# -gt 0 ]]; do
         --only) ONLY=$(value_of "$@") || exit 2; shift ;;
         --test-regex) TEST_REGEX=$(value_of "$@") || exit 2; shift ;;
         --tidy-files) TIDY_FILES=$(value_of "$@") || exit 2; shift ;;
+        --py-files) PY_FILES=$(value_of "$@") || exit 2; shift ;;
         --list) printf '%s\n' $ALL_STEPS; exit 0 ;;
         -h|--help) usage ;;
         *) echo "check.sh: unknown argument: $1" >&2; usage ;;
@@ -111,9 +115,9 @@ if [[ $QUICK -eq 1 && $NO_SKIPS -eq 1 ]]; then
 fi
 
 if [[ $FAST -eq 1 ]]; then
-    if [[ $QUICK -eq 1 || -n $ONLY$TEST_REGEX ]]; then
+    if [[ $QUICK -eq 1 || -n $ONLY$TEST_REGEX$PY_FILES ]]; then
         echo "check.sh: --fast picks its own steps and runs all their tests, so it takes no" \
-             "--quick, --only or --test-regex" >&2
+             "--quick, --only, --test-regex or --py-files" >&2
         exit 2
     fi
     ONLY=$FAST_STEPS
@@ -528,7 +532,25 @@ run_unittests() {
 }
 
 # The guard's tests need nothing beyond the standard library, so they run here, on CI too.
-step_py_scripts() { run_unittests "$1" python3 tests/scripts/test_*.py tests/compare/test_guard.py; }
+step_py_scripts() {
+    local all=(tests/scripts/test_*.py tests/compare/test_guard.py) wanted=() file code
+    if [[ -z $PY_FILES ]]; then
+        run_unittests "$1" python3 "${all[@]}"
+        return
+    fi
+    for file in ${PY_FILES//,/ }; do
+        if ! printf '%s\n' "${all[@]}" | grep -qxF -- "$file"; then
+            echo "$file is not one of py-scripts' test files"
+            return 1
+        fi
+        wanted+=("$file")
+    done
+    [[ ${#wanted[@]} -gt 0 ]] || { echo "--py-files names no file"; return 1; }
+    run_unittests "$1" python3 "${wanted[@]}"
+    code=$?
+    NOTE="$NOTE, ONLY from $PY_FILES"
+    return "$code"
+}
 
 # test_real_systems.py starts QuestDB and is no part of a quick check.
 step_py_compare() {
@@ -635,7 +657,7 @@ step_actionlint() {
         return 1
     fi
     # Finds shellcheck on PATH, and checks the workflow's shell with it.
-    PATH=$ROOT/.tools:$PATH "$tool" -no-color .github/workflows/ci.yml
+    PATH=$ROOT/.tools:$PATH "$tool" -no-color .github/workflows/*.yml
 }
 
 step_hygiene() { python3 -I scripts/check_hygiene.py; }

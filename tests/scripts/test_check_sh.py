@@ -115,6 +115,25 @@ class CheckScript(unittest.TestCase):
         self.assertEqual(self.summary(), {"py-compare": "FAIL"})
         self.assertIn("--no-skips: no .venv and no CHECK_VENV", done.stdout)
 
+    def test_py_files_runs_only_the_named_files_and_says_so(self):
+        name = "tests/scripts/test_check_roundtrip.py"
+        done = self.run_script("--only", "py-scripts", "--py-files", name)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertRegex(done.stdout, rf"PASS, \d+s: \d+ tests, ONLY from {re.escape(name)}\n")
+        log = (self.logs / "py-scripts.log").read_text()
+        self.assertEqual(re.findall("^== (.*)$", log, re.MULTILINE), [name])
+
+    def test_py_files_refuses_a_file_the_step_does_not_run(self):
+        for name in ("tests/compare/test_schema.py", "scripts/check_ties.py", ","):
+            with self.subTest(name=name):
+                done = self.run_script("--only", "py-scripts", "--py-files", name)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertEqual(self.summary(), {"py-scripts": "FAIL"})
+
+    def test_fast_refuses_py_files(self):
+        done = self.run_script("--fast", "--py-files", "tests/scripts/test_check_sh.py")
+        self.assertEqual(done.returncode, 2)
+
     def test_no_skips_refuses_quick(self):
         done = self.run_script("--no-skips", "--quick", "--only", "render-check")
         self.assertEqual(done.returncode, 2)

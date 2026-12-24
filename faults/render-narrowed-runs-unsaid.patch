@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index e8b6daa..b822f94 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4605,7 +4605,7 @@ def render_proofs(path, prover=None):
+     if partial:
+         text += (f" {counted_with(len(partial), 'run')} of these "
+                  f"{'was' if len(partial) == 1 else 'were'} of part of a step, not the whole.")
+-    if narrowed:
++    if narrowed == len(entries):
+         text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
+                  "holds the test the fault names, clean and then faulted, not the whole "
+                  "`py-scripts` step, which ran whole on the clean tree once in each job that did "

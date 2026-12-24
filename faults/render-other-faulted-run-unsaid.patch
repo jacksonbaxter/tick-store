@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index e8b6daa..1aaed60 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4618,7 +4618,7 @@ def render_proofs(path, prover=None):
+         others = sum(1 for entry in partial if entry.get("fault_arguments"))
+         text += (f", but for the faulted run of {others:,}, which was of what "
+                  f"{'its' if others == 1 else 'their'} `fault_arguments` "
+-                 f"{'names' if others == 1 else 'name'}." if others else ".")
++                 f"{'names' if others == 1 else 'name'}." if others > 1 else ".")
+     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
+     if local:
+         text += (f" {counted_with(local, 'run')} of these "

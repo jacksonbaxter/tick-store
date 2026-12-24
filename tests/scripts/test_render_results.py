@@ -3702,6 +3702,43 @@ class ProofsBlockTest(Scratch):
         self.assertIn("lists 2 faults and 1 control now.", self.paragraph())
         self.assertIn("Of the 2 faults it proves, 2 are still listed. <!--", self.paragraph())
 
+    def test_narrowed_runs_are_said_not_to_be_the_whole_step(self):
+        document = proofs_document(["PROVEN", "PROVEN", "PROVEN"])
+        del document["platform"]
+        for entry, where in zip(document["faults"], ("Linux x86_64", "Linux x86_64",
+                                                     "Darwin arm64", "Linux x86_64")):
+            entry.update(platform=where, narrowed_to=None, whole_step=True)
+        document["faults"][0].update(narrowed_to="tests/scripts/test_x.py", whole_step=False)
+        document["faults"][1].update(whole_step=False, arguments=["--test-regex", "One"],
+                                     fault_arguments=["--test-regex", "None"])
+        self.write_proofs(document)
+        self.assertEqual(self.render().returncode, 0)
+        self.assertIn("made at source commit `0123456`, 3 on Linux x86_64 and 1 on Darwin arm64: ",
+                      self.paragraph())
+        self.assertIn("1 fault of these ran only the one test file that holds the test the "
+                      "fault names, clean and then faulted, not the whole `py-scripts` step, which "
+                      "ran whole on the clean tree once in each job that did so.", self.paragraph())
+        self.assertIn(" 2 runs of these were of part of a step, not the whole. ", self.paragraph())
+        self.assertIn(" 1 fault of these ran only the tests or source files that its `arguments` "
+                      "names, clean and then faulted, but for the faulted run of 1, which was of "
+                      "what its `fault_arguments` names.", self.paragraph())
+
+    def test_runs_made_outside_ci_are_said_to_be_so(self):
+        document = proofs_document(["PROVEN", "PROVEN"])
+        for entry, run in zip(document["faults"], ("7", None, "7")):
+            entry["ci_run"] = run
+        self.write_proofs(document)
+        self.assertEqual(self.render().returncode, 0)
+        self.assertIn("1 run of these was made on a machine outside CI.", self.paragraph())
+
+    def test_a_fault_left_for_last_is_said_to_be_so(self):
+        document = dict(proofs_document(["PROVEN"]), left_for_last=["last-fault"])
+        self.write_proofs(document, prover=prover_text(["fault-0", "last-fault"]))
+        self.assertEqual(self.render().returncode, 0)
+        self.assertIn("`last-fault` has no run there yet: its step passes only once this record "
+                      "is committed, so it is proven last. <!--", self.paragraph())
+        self.assertNotIn("each added since it was written", self.paragraph())
+
     def test_the_markers_need_the_prover_and_its_list(self):
         self.write_proofs(proofs_document(["PROVEN"]))
         (self.tree / "scripts" / "prove_checks.py").unlink()

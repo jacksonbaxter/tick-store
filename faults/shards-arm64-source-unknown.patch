@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..382b8ff 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -60,7 +60,7 @@ PLATFORMS = {"linux": "Linux x86_64", "scripts": "Linux x86_64", "macos": "Darwi
+ # Tests ctest runs at once in a shard. Each is a process of its own, as when it runs alone.
+ TEST_JOBS = 4
+ # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
+-ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp", "src/store/crc32c_armv8.cpp"}
++ARM64_SOURCES = {"src/codec/simd/kernels_neon.cpp"}
+ 
+ # A shard is filled to about this long, or to the length of its one fault if that is longer.
+ SHARD_SECONDS = 5400

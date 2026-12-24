@@ -9256,6 +9256,92 @@ store with a flipped bit or a cut end is refused with an error that says what is
   `--pages-only`, which leaves G-3's tie to the full
   run and CI's `repo` jobs.
 
+### The fault proof in parallel jobs
+
+2026-12-23. `.github/workflows/proof.yml`, started by hand, splits the fault proof across GitHub's
+hosted runners, and `scripts/proof_shards.py` joins the jobs' records into one. docs/checks.md,
+"The proof in parallel jobs", has the design, the steps, and what a narrowed fault does not show: it
+ran one test file, clean and faulted, not the whole `py-scripts` step.
+
+- **The pilot.** GitHub starts a workflow by hand only once its file is on the default branch, so I
+  ran a copy of it that starts on a push, on a branch of its own, `jb-proof-shards-pilot`, which was
+  never merged and is deleted. In run 51444224085 a Linux job proved 9 faults and the control in
+  16.6 minutes and a macOS job proved `crc32c-armv8-last-byte` in 2.5, all as expected, and the
+  join passed. Joining
+  the two downloaded records here, on another Python and another system, gave the same bytes. The
+  record is of the pilot branch's tree, so it is not `results/check-proofs.json`, which this
+  change leaves as it was. A second run, 51448021059, proved four more faults on Linux, one of
+  them of the fuzz build and one of `py-compare`, in 15.1 minutes.
+- **The last fault.** In a scratch clone holding the pilot's joined record as the committed one,
+  `prove_checks.py --only ties-measured-code-changed` gave "baseline True, exit 1, PROVEN" and
+  added its entry to that record. `proof_shards.py last` does this now.
+- **The arm64 shard.** On the day of the pilot GitHub's macOS runners often never started a job, so
+  the workflow runs the Linux shards alone unless asked, and the arm64 shard can run by itself
+  there or on a local Mac. Its entries then have a null `ci_run`, and the record and the README
+  count them as made outside CI.
+- **The arm64 shard on a local Mac.** `proof_shards.py run macos-01` there proved all six faults,
+  and `join --host macos` joined them, its statement counting all six as made outside CI.
+- **A third run, refused.** Run 51455605710, on the tree with `jb-fast-check`'s later commits, did
+  not pass: the whole step failed clean on Linux, in
+  `test_a_skipped_acceptance_test_fails_the_step`, so the shard narrowed nothing. GNU grep will
+  not read the file its output goes to, so `check.sh`'s acceptance step missed a skipped test
+  there. It passed on macOS. `af99a07` put that right, and this branch has it.
+- **Shown failing.** The new checks had 30 faults at first: the split and the join (`shards-*`, `join-*`),
+  the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
+  `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on
+  narrowed and local runs, and the new workflow. In a first run of 25 with `--narrow` on macOS, 24
+  were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
+  stopped on an error of its own, not on its assertion. I corrected the test, and the second run
+  on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree. Two
+  reviews and a trial added 34 more, for 64 in all. For each of the 34, and each older one whose patch was
+  remade, I ran the test it names alone on macOS: it passes clean and fails on the fault. That is
+  not the prover's verdict, which the full proof gives.
+- **What the first review found.** 36 `dev-test` faults expected a bare test name, which ctest prints
+  of a passing test too, so a fault that broke another test could be PROVEN. The prover also kept a
+  narrowed proof made at another commit, and called any run with a run id in its environment CI's.
+  The joiner took a wrong shard, a wrong platform, a blank `ci_run`, a changed description and a
+  `narrowed_to` set to null. Two whole runs of `dev-test`, one test at a time, came near the job's
+  time limit.
+- **What the second review found.** `fuzz-container-metadata-start` expected libc++'s words for an
+  uncaught exception, and the Linux build uses libstdc++; it now expects the exception's own text,
+  with the same exit code. Records that agreed on a commit older than HEAD were joined: the content
+  key was compared already, and cannot see the faults, the prover or the pages, so the joiner now
+  compares the commit. The statement counted the runs narrowed to a test file and left out 51 that
+  ran only some tests or source files; each entry now says what it ran, and the count comes from
+  that.
+- **What the third review found.** The step that proves the last fault kept every other entry
+  unjudged, so a fault changed after the join stayed PROVEN. The join let an older commit through by
+  the names of the files that changed, which took a claim typed into the essay, and refused a
+  re-rendered README, on which 14 faults' fingerprints rested. One rule now serves both, and a last
+  command judges the committed record whole; docs/checks.md has it. `fuzz-container-metadata-start`
+  showed less than its name said, and is now `fuzz-build-seed-generator-aborts`.
+- **What a trial on Linux found.** Run 51490303311 tried the 167 Linux faults outside `py-scripts`,
+  but for the one left for last, and 27 of `py-scripts`. Ten were not proven, none of them falsely.
+  ctest there adds a value to the names of tests that take one, so eight `BoundSeeds` faults found
+  no test, or not their text; they and the arm64 `OracleGrid` one now expect gtest's own line. In
+  `fuzz-container-metadata-start` the generator read the parser's result unchecked, and what came
+  of it differed by C++ library; the fault now has the parser refuse the file. In
+  `fuzz-itch-message-leak` the seed generator leaked as well, under the LeakSanitizer that is on by
+  default on Linux, so the build failed first; the leak is now on type 0xFF, which the generator
+  writes out and never decodes. Run 51512330875 proved the first nine that run on Linux, and run
+  51601839429 the leak.
+- **The ending, shown with a made-up record.** On 24 December, at `4870539`, in a scratch clone, I
+  made up an entry for each of the 820 faults that come before the last, in the three parts'
+  records, joined them, rendered and committed. `last` then proved `ties-measured-code-changed`
+  itself, and after the second commit `check` passed on all 821, with the 14 faults that edit
+  README.md current. From there I made each of these changes and committed it: to a fault's patch, to
+  a claim in WRITEUP.md, to README.md's prose, to its proofs paragraph, to these notes, to a library
+  source, and to the record's statement. `check` refused every one, and `last`, tried before its own
+  step on all but the statement, every one of those. A second `last` was refused too.
+- **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
+  on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
+  made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".
+- **Patches remade.** `prover-record-other-key-kept` and `render-proofs-unproven-counted-proven`
+  no longer applied after this change. Each is the same fault on the new lines.
+- **Cached bytecode.** Python takes a cached module for its source by size and by time in whole
+  seconds. A narrowed run can be shorter than that, so the prover now drops the cache before each
+  run.
+
 ## Process notes
 
 - A runner fault killed all eight research subagents before any wrote its evidence file. Fresh agents rebuilt the files from

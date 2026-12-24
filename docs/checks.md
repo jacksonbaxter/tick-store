@@ -282,7 +282,7 @@ hand that record or compare commits, `compare/run.py`, `scripts/fuzz_results.py`
 
 The fault proof record, `results/check-proofs.json`, is kept by the content of what it proves,
 not by a commit's id. `scripts/prove_checks.py` writes it in the schema
-`tick-store-check-proofs-2` with `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
+`tick-store-check-proofs-3` with `content_key`, `sha256:` and 64 hex digits: the SHA-256 over the
 mode, blob id and path of every file of HEAD's tree outside its `NOT_CODE` (the record itself,
 `results/coverage.json`, every `*.md` file, `faults/` and the prover), read from the tree with
 git's own pathspecs, the paths `git rev-list -1 HEAD -- . <NOT_CODE>` looks at. No commit id,
@@ -320,6 +320,136 @@ finds by a pattern adds nothing to the fingerprint; the map is a keyed file, hel
 key instead.
 `prove_checks.py --key` prints the key and the source commit, and `--fingerprints` each
 listed fault's fingerprint as the prover, run as a program, holds it; neither proves anything.
+
+### The proof in parallel jobs
+
+`.github/workflows/proof.yml` runs the proof as parallel jobs on GitHub's hosted runners. It starts
+only by hand, uses no secret, and has read permission alone, so it changes nothing here: its
+result is an artifact. `scripts/proof_shards.py` splits the listed faults into shards, a function
+of the fault list and a table of rough times, so every job works out the same split.
+
+The proof has three parts, which can run one after another: the six faults in sources only an arm64
+build compiles are a shard of their own, `macos-01`; the Linux faults outside `py-scripts` are the
+shards `linux-NN`; and those of `py-scripts` are `scripts-NN`. A part's shards are the same whether
+it is planned alone or with the others, so runs of the parts at one commit join into one record. A
+fault that is not proven stops the proof at its part, and what puts it right is a new commit, at
+which every part is made again. The proof does not depend on GitHub's macOS runners, which are
+sometimes not to be had: `macos-01` can also run on a local Mac. An entry made on a local
+machine has a null `ci_run`, and the statement and the README's paragraph count such entries. The
+joiner takes them as it takes any other, only at this tree's content key and commit and with the
+faults' fingerprints as they are now. `ci_run` is the prover's own report of what its environment
+said, which it believes only where `GITHUB_ACTIONS` is `true`: nothing checks with GitHub that the
+run was made, and a person can set both. "Which commit a run proved", below, says how to check.
+
+**Narrowed faults did not run the whole step.** A fault of `py-scripts` whose expected string
+names one test, as most do, runs only the test file that holds the test, once clean and once
+faulted (`prove_checks.py --narrow`, by `check.sh --py-files`). The verdict is judged as any
+other: the clean run must pass, and the faulted one must fail with the expected exit code and
+string. A failure there is a failure of the whole step, because the step runs each file in a
+process of its own, puts each one's output in its log, and exits 1 when any fails. What it does
+not show is the whole step run with that fault applied. It assumes that no other test file changes
+what this one does; the whole step's clean run, which every shard makes before it narrows
+anything, shows only that the files pass together on the clean tree. A fault whose text names no
+one test runs the whole step.
+
+Other steps' faults run the whole step too, but for those whose own arguments narrow it: to the
+tests `--test-regex` picks, or the source files `--tidy-files` names. Their clean run is of that
+part alone, and nothing in the record shows their whole step passing. So is their faulted run, but
+in two, `tidy-file-in-no-build` and `check-sh-no-tests`, where asking for something else is part of
+the fault: their `fault_arguments` say for what. The fuzz faults run each target for 45 s from its
+seeds, longer than `check.sh`'s own 20 s.
+
+Each entry of the record says what it ran: `narrowed_to` is the file or null, `arguments` is what
+`check.sh` was given for both runs, `fault_arguments` what the faulted run alone was given besides,
+and `whole_step` is false where the arguments leave part of the step unrun. It also names its own
+commit, platform, compiler, GitHub Actions run, null for one made outside CI, and shard.
+`whole_step_clean` lists the whole step's clean runs, and `statement` counts the entries whose
+`whole_step` is false, of each kind. Each fault keeps a clean run of its own: one shared by a
+shard's faults would show less, since a test that fails now and then, or a machine that changes
+during the job, is seen by a run beside each fault and not by one at the start.
+
+**A string the clean run printed proves nothing.** ctest names the tests that pass as well as
+those that fail, so a fault that expects a bare test name could be PROVEN by another test's
+failure. A fault that names a ctest test therefore expects `<name> (Failed)`, and in every step the
+prover looks for the expected string in the clean run's log first. If it is there the fault is not
+proven, whatever it breaks, and the entry's `in_clean_log` says which it was.
+
+**ctest runs four tests at once in a shard.** `check.sh` alone runs them one at a time, and two
+whole runs of `dev-test` in one job would then come too near GitHub's six hours. The build, the
+tests and what each must print are the same, each test is a process of its own either way, and the
+clean run and the faulted one are made alike. A test that passes only when it runs alone would fail
+the clean run, which proves nothing rather than too much. The entry's `test_jobs` and the statement
+say so. Two other ways to save the time were left out because each shows less: an optimised build
+is not the build the step checks, whose assertions and undefined behaviour differ, and a clean run
+in another job is on another machine than the fault it stands beside.
+
+The joiner judges each entry again from its fields. It refuses records of different content keys,
+entries of another commit than HEAD, an entry whose fingerprint, description, check or expected
+result is not the fault's now, a fault that is unproven, in two places or missing, an entry made in
+another shard or on another platform than the split gives its fault, a `ci_run` that is neither a
+run id nor null, an entry not narrowed as its fault is or that says otherwise of what it ran, and a
+narrowed one with no clean run of the whole step from its own shard and commit; then it writes
+nothing. The commit has to match because the whole step reads the faults, the prover and the pages,
+which the content key leaves out: entries that agree with one another at an older commit say nothing
+of HEAD's own steps. One difference is let through, because committing the record makes it: the
+record itself, and the text the two pages make from it. That text is compared by making it again
+from the committed record, not by the files' names, so a hand edit of either page is refused, as is
+any other file's change. For the same reason a fault that edits `README.md` has in its fingerprint
+the page without the proofs paragraph.
+
+`ties-measured-code-changed` is the one fault a joined record may lack, and the
+record names it in `left_for_last`: its step, `check-ties`, passes only on a tree whose committed
+record is of the tree's key. So the full proof takes these steps:
+
+```sh
+# All at one commit. First the arm64 shard on a local Mac, with the toolchain in the environment:
+scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp  # fetches the pinned sources
+python3 -I scripts/proof_shards.py run macos-01 --record build/arm64/check-proofs.json
+# or on GitHub, with -f part=macos, as check-proofs-macos.
+
+# Then the Linux faults outside py-scripts, and those of py-scripts once the first are proven:
+gh workflow run proof.yml --ref <branch>
+gh run download <run id> -n check-proofs-linux -D build/linux
+gh workflow run proof.yml --ref <branch> -f part=scripts
+gh run download <run id> -n check-proofs-scripts -D build/scripts
+
+python3 -I scripts/proof_shards.py join build/arm64/check-proofs.json \
+    build/linux/check-proofs.json build/scripts/check-proofs.json --output results/check-proofs.json
+python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
+git add README.md WRITEUP.md results/check-proofs.json && git commit
+
+python3 -I scripts/proof_shards.py last   # proves the last fault, and joins it with the rest
+python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
+git add README.md WRITEUP.md results/check-proofs.json && git commit
+
+python3 -I scripts/proof_shards.py check  # the committed record is the whole proof at HEAD
+```
+
+`last` proves its fault in a record of its own and joins that with the committed one, so every
+other entry is judged again, as by any join; `prove_checks.py --only` refuses to add it. `check`
+judges the committed record the same way, needs every listed fault, and requires the record to be
+what its entries make, word for word. None of the files committed is in the content key, so the
+record stays that of the tree. `check` is of the commit that ends the proof: a later change of any
+other file, prose too, makes it refuse, and `check-ties` is what holds the record to the code then.
+
+**Which commit a run proved.** GitHub starts `proof.yml` by hand only once the file is on the
+default branch. Until then a run is started by pushing a tag, `proof-<part>-<commit>`, on a commit
+that no branch holds: the proven commit with one file added, `.github/workflows/proof-by-tag.yml`.
+That file is `proof.yml` with these changes and no other: its name, title and opening comment say
+what it is; it starts on that tag's push; the two inputs are constants, no fault ids and the part;
+its concurrency group and its artifact are named by the part; and its three checkouts have a `ref`,
+the proven commit's full id. So the run that an entry's `ci_run` leads to,
+`https://github.com/jacksonbaxter/tick-store/actions/runs/<ci_run>`, is listed under the tag's
+commit and not under the entry's `commit`. To check what it proved:
+
+- the run's title names the proven commit and the part, and the run's page the tag's commit;
+- `git diff <proven commit> <tag>` shows the one file added, and
+  `git diff <tag>:.github/workflows/proof.yml <tag>:.github/workflows/proof-by-tag.yml` its changes;
+- each job's log shows the commit it checked out.
+
+The tag needs no branch and stays when the branches are deleted. The logs do not: GitHub keeps a
+public repository's logs and artifacts for 90 days at most. After that the record, the tag and this
+text are what there is, and the way to check an entry is to run its fault again.
 
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
 `prove_checks.py` before it clones anything, and `check_ties.py`, `check_hygiene.py`,

@@ -2,6 +2,7 @@
 """Show every check failing on an injected fault. A check that cannot fail proves nothing.
 
     python3 -I scripts/prove_checks.py [--force] [--only id,id] [--raw-logs DIR]
+                                       [--narrow] [--record FILE] [--shard NAME]
     python3 -I scripts/prove_checks.py --list | --key | --fingerprints
 
 Each fault in FAULTS names one step of scripts/check.sh and a patch in faults/ or a mutation
@@ -10,7 +11,8 @@ below. For each fault this script:
   1. runs the step on the clean tree, which must pass (the baseline),
   2. applies the fault and runs the same step,
   3. requires that step to fail with the expected exit code AND the expected string in its
-     log, so a build error cannot pass for a detection,
+     log, so a build error cannot pass for a detection. A string the clean run's log holds
+     already proves nothing of the fault, so the fault is then not proven whatever it breaks,
   4. reverts the fault.
 
 Faults touch only a throwaway clone under build/fault-proofs/, never the working tree, and
@@ -35,6 +37,29 @@ The record also names source_commit, the last commit that changed a keyed file, 
 Raw logs go to --raw-logs or CHECK_PROOF_LOGS, by default build/fault-proofs/logs. The
 toolchain comes from the environment.
 
+With --narrow, a fault of the py-scripts step whose expected string names one test runs, clean
+and faulted alike, only the test file that holds the test, by check.sh's --py-files, not the
+whole step. That file's failure is the whole step's: the step runs each of its files in a process
+of its own, writes each one's output to its log, and fails with the same exit code when any fails.
+Nothing else about the verdict changes. Before the first such fault, the whole step must pass on
+the clean tree, once per run of this script; where it does not, none of them is proven. Each entry
+says in narrowed_to which file it ran, or null, and the record holds the clean runs of the whole
+step in whole_step_clean. A fault of another step can be narrowed too, always, by its own arguments:
+to some tests by --test-regex or some source files by --tidy-files. Each entry holds what check.sh
+was given in arguments, and in fault_arguments what the faulted run alone was given besides;
+whole_step is false where the arguments leave part of the step unrun, and the record's statement
+counts those.
+
+Each entry says where it was made: its commit, platform, compiler, GitHub Actions run id or null,
+and shard or null. The run id is the environment's word, which a person can set by hand. A
+narrowed proof of another commit is made again, since the whole step reads files the content key
+leaves out. With --only, an entry the run leaves alone must stand at HEAD: its fault's fingerprint
+is as it is now, and nothing changed since its commit but the record and the text the two pages
+make from it, which is compared by making it again. Otherwise the run is refused. --test-jobs N lets ctest run N tests at once in the steps that run it, clean and
+faulted alike, where check.sh runs one at a time; the entry's test_jobs says so. --record writes
+the record elsewhere, and --shard names the part of the proof this run is;
+scripts/proof_shards.py splits the proof into such parts and joins their records.
+
 Three options print and exit 0, proving nothing and with no need of a clean tree: --list, each
 fault's id on a line; --key, one line "sha256:<64 hex digits> <12 hex digits>", the content key
 of HEAD's tree and the source commit; --fingerprints, one JSON object of each listed fault's id,
@@ -45,6 +70,7 @@ Standard library only.
 """
 
 import argparse
+import ast
 import copy
 import functools
 import hashlib
@@ -52,9 +78,11 @@ import inspect
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import time
 import types
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,7 +92,7 @@ FAULTS_DIR = REPO_ROOT / "faults"
 WORK = REPO_ROOT / "build" / "fault-proofs"
 TREE = WORK / "tree"
 OUTPUT = REPO_ROOT / "results" / "check-proofs.json"
-SCHEMA = "tick-store-check-proofs-2"
+SCHEMA = "tick-store-check-proofs-3"
 # What the content key leaves out, as git pathspecs: each fault's fingerprint holds what of it
 # made the fault's verdict.
 NOT_CODE = (":(exclude)results/check-proofs.json", ":(exclude)results/coverage.json",
@@ -81,9 +109,28 @@ EXIT_SEED_GENERATOR = 134
 # render_results.py when a results file it reads fails its validator.
 EXIT_RENDER_REFUSED = 2
 
+# How gtest names a failed test that takes a value. ctest's own names for such tests differ: one
+# release ends them at the name, another adds the value, so they are looked for up to a space or
+# the end, and their failure in gtest's words.
+GTEST_FAILED = "[  FAILED  ] "
+WITH_VALUE = ", where GetParam() = "
+
 TIDY_ONE_FILE = ("--tidy-files", "src/itch/frame.cpp")
 STORE_CORRUPT = ("--test-regex", "ItchStoreCorrupt")
 QUERY_CORRUPT = ("--test-regex", "ItchQueryCorrupt")
+
+# The step --narrow runs one test file of, and the files the step runs, as check.sh lists them.
+NARROWED_STEP = "py-scripts"
+NARROWED_STEP_FILES = ("tests/scripts/test_*.py", "tests/compare/test_guard.py")
+# Proven after the rest: the step passes only on a tree whose committed record is of its key.
+LEFT_FOR_LAST = ("ties-measured-code-changed",)
+# What the commit that holds the record writes, and the paragraph of README.md made from it.
+RECORD_FILES = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
+PROOFS_PARAGRAPH = re.compile(r"(<!-- proofs:begin[^\n]*-->\n).*?(<!-- proofs:end -->)", re.S)
+# The steps --test-jobs is for.
+CTEST_STEPS = ("dev-test", "asan-test", "tsan-test")
+# check.sh's options that leave part of a step unrun.
+NARROWING_OPTIONS = {"--py-files", "--test-regex", "--tidy-files"}
 
 
 def edit_json(path, change):
@@ -551,6 +598,13 @@ def break_workflow():
               "runs-on: ${{ matrix.host.no_such_key }}")
 
 
+def break_proof_workflow():
+    """An expression names a context that does not exist, since the shards' matrix is made at run
+    time and actionlint cannot tell its keys."""
+    edit_text(".github/workflows/proof.yml", "SHARD: ${{ matrix.shard }}",
+              "SHARD: ${{ no_such_runner.shard }}")
+
+
 def inject_home_path():
     add_file("notes-injected.txt", b"see /" + b"Users/someuser/data\n")
 
@@ -657,13 +711,13 @@ class Fault:
 
 FAULTS = (
     Fault("unit-field-swap", "dev-test", "OrderReplace's two reference numbers swapped in the "
-          "table the decoder is generated from", EXIT_CTEST, "ItchGolden.OrderReplace"),
+          "table the decoder is generated from", EXIT_CTEST, "ItchGolden.OrderReplace (Failed)"),
     Fault("golden-reserved-byte", "dev-test", "the encoder drops the reserved byte of a stock "
-          "trading action", EXIT_CTEST, "ItchGolden.StockTradingAction"),
+          "trading action", EXIT_CTEST, "ItchGolden.StockTradingAction (Failed)"),
     # Reviews RL-1 and RL-2: a kernel case's pass is sized from the fastest of three rounds.
     Fault("kernel-pass-sized-from-one-round", "dev-test", "the kernel bench sizes a case's "
           "pass from one timed round, so one slow round shortens every pass of the case",
-          EXIT_CTEST, "KernelPassSizing.APassIsSizedFromTheFastestOfThreeRounds",
+          EXIT_CTEST, "KernelPassSizing.APassIsSizedFromTheFastestOfThreeRounds (Failed)",
           arguments=("--test-regex", "KernelPassSizing")),
     Fault("asan-frame-overread", "asan-test", "the frame cursor reads its length prefix before "
           "checking that two bytes remain, one byte past a heap buffer", EXIT_CTEST,
@@ -678,8 +732,11 @@ FAULTS = (
           "time it refuses trailing bytes", EXIT_CTEST,
           "ERROR: LeakSanitizer: detected memory leaks",
           arguments=("--test-regex", "ItchTruncation")),
-    Fault("fuzz-itch-message-leak", "fuzz-itch-message", "the decoder leaks a copy of each "
-          "unknown type byte it refuses", EXIT_LIBFUZZER,
+    # The seed generator decodes unknown types of its own, 0 and 'z', and on Linux LeakSanitizer
+    # watches it too, so a leak on either stops the build and the fuzzer never runs. It only writes
+    # out the seed of type 0xFF, which the fuzzer then decodes.
+    Fault("fuzz-itch-message-leak", "fuzz-itch-message", "the decoder leaks a copy of the type "
+          "byte of each message of type 0xFF it refuses", EXIT_LIBFUZZER,
           "ERROR: LeakSanitizer: detected memory leaks", arguments=FUZZ_ARGUMENTS),
     Fault("tsan-queue-race", "tsan-test", "the bounded queue pushes after releasing its lock",
           EXIT_CTEST, "ThreadSanitizer: data race"),
@@ -703,7 +760,7 @@ FAULTS = (
     # whole stream ends cleanly, so no other check sees the misstated stop.
     Fault("frame-short-stop-misstated", "dev-test", "the cursor states a truncated prefix with "
           "one byte more left than there is", EXIT_CTEST,
-          "FuzzOracles.TheFrameOracleChecksTheShorterInputsStop",
+          "FuzzOracles.TheFrameOracleChecksTheShorterInputsStop (Failed)",
           arguments=("--test-regex", "FuzzOracles")),
     Fault("fuzz-stub-store-record-count", "fuzz-stub-store", "the parser stops comparing the "
           "record count with the records it read", EXIT_LIBFUZZER, "check_store:",
@@ -744,7 +801,9 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     Fault("pfor-encoder-value-past-budget", "dev-test", "the PFOR encoder changes value 100,000 "
           "of a delta-of-delta, scaled block, past the fuzz target's cross-check budget",
-          EXIT_CTEST, "BoundSeeds.PassTheWholeCheck/pfor (Failed)",
+          EXIT_CTEST,
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.PassTheWholeCheck/"
+          f"pfor{WITH_VALUE}",
           arguments=("--test-regex", "BoundSeeds")),
     Fault("rle-run-count-check-past-budget", "fuzz-run-length", "the run-length decoder stops "
           "refusing a run value equal to the one before, which the named seed holds at run "
@@ -759,8 +818,11 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     Fault("neon-unpack-past-max-len", "dev-test", "the NEON vector unpack changes a value once "
           "a block's full vectors pass 131,072 packed bytes, more than any -max_len holds",
-          EXIT_CTEST, "OracleGrid.PassTheWholeCheck/ranked_pfor_none_scaled_1048576 (Failed)",
-          arguments=("--test-regex", "OracleGrid.PassTheWholeCheck/ranked_pfor_none_scaled_1048576$")),
+          EXIT_CTEST,
+          f"{GTEST_FAILED}Grid/OracleGrid.PassTheWholeCheck/"
+          f"ranked_pfor_none_scaled_1048576{WITH_VALUE}",
+          arguments=("--test-regex", "OracleGrid.PassTheWholeCheck"
+                     "/ranked_pfor_none_scaled_1048576( |$)")),
     # Past the cap the chosen kernel set decodes a block from an exact copy of its bytes, so a
     # read past the block is seen where the input's next bytes would hide it; and a refused
     # block there must leave the output alone.
@@ -798,8 +860,10 @@ FAULTS = (
     Fault("codec-cap-counts-values-before-once", "dev-test", "the measure the codec oracle's "
           "cap and the unit test's tiers share counts the values before a block once, so the "
           "run-length named seed's small block falls within the cap", EXIT_CTEST,
-          "BoundSeeds.PassTheWholeCheck/run_length_small_blocks (Failed)",
-          arguments=("--test-regex", "BoundSeeds.PassTheWholeCheck/run_length_small_blocks$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.PassTheWholeCheck/"
+          f"run_length_small_blocks{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.PassTheWholeCheck"
+                     "/run_length_small_blocks( |$)")),
     # Past the budget the re-encodes take a prefix of each of the next few blocks, and stop.
     Fault("codec-prefix-past-budget-dropped", "dev-test", "the codec oracle's re-encodes take "
           "no prefix of the blocks past the budget", EXIT_CTEST,
@@ -817,28 +881,40 @@ FAULTS = (
           arguments=("--test-regex", "FuzzOracles.TheCountTableHoldsTheConstants$")),
     Fault("codec-compare-past-its-limit", "dev-test", "the codec oracle compares one maximal "
           "block past its compare limit", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/pfor (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/pfor$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"pfor{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/pfor( |$)")),
     Fault("store-cap-at-the-compare-limit", "dev-test", "the store oracle takes the whole check "
           "up to its compare limit", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_store_compared (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_store_compared$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_store_compared{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_store_compared( |$)")),
     Fault("query-repeat-ask-every-request", "dev-test", "the query oracle's repeat ask takes "
           "every request past the budget", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_query (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_query$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_query{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_query( |$)")),
     Fault("codec-count-the-cut-as-decoded", "dev-test", "the codec oracle's count takes a cut "
           "block at the values its header states, which the decoder never decodes", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/run_length (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/run_length$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"run_length{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/run_length( |$)")),
     Fault("codec-block-examined-twice", "dev-test", "the codec oracle decodes every block in a "
           "first pass before part 1 examines it", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/pfor_most_blocks (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/pfor_most_blocks$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"pfor_most_blocks{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/pfor_most_blocks( |$)")),
     Fault("store-each-segment-read-twice", "dev-test", "the store oracle reads each segment on "
           "its own twice", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_store_most_segments (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_store_most_segments$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_store_most_segments{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_store_most_segments( |$)")),
     Fault("fuzz-dictionary-repeated-entry", "fuzz-dictionary", "the dictionary decoder stops "
           "refusing a ranked dictionary that holds one value twice", EXIT_LIBFUZZER,
           "check_dict_column:", arguments=FUZZ_ARGUMENTS),
@@ -862,51 +938,54 @@ FAULTS = (
     # the unit test is where the refusal shows by name.
     Fault("dict-pfor-only-refuses", "dev-test", "the dictionary encoder held to "
           "ranked PFOR refuses a block of more than two distinct values", EXIT_CTEST,
-          "Dictionary.AModeSetLimitsTheEncoderAlone", arguments=("--test-regex", "Dictionary")),
+          "Dictionary.AModeSetLimitsTheEncoderAlone (Failed)", arguments=("--test-regex", "Dictionary")),
     Fault("fuzz-run-length-maximal-runs", "fuzz-run-length", "the run-length decoder stops "
           "refusing two neighbouring runs of one value", EXIT_LIBFUZZER, "check_rle_column:",
           arguments=FUZZ_ARGUMENTS),
-    # The seed generator takes real store files apart and rebuilds them, so a parser that
-    # misreads every valid file stops fuzz-build before any fuzzing, as it does here: the
-    # rebuilt metadata names a codec that does not exist. The fault after it is one only a
-    # corrupt file shows, which reaches the fuzzer.
-    Fault("fuzz-container-metadata-start", "fuzz-build", "the container parser starts the "
-          "footer's metadata area one byte past the section entries", EXIT_SEED_GENERATOR,
-          "uncaught exception of type std::runtime_error: invalid argument: codec id"),
+    # What this shows is that fuzz-build fails when the seed generator it runs aborts, and no
+    # more of the parser than any test that opens a valid file shows: the generator takes real
+    # store files apart and rebuilds them, the parser refuses each one, and the generator throws
+    # what it says. The fault after it is one only a corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught
+    # exception its own way, so the text expected is the exception's own; the exit code shows the
+    # abort. A parser that opened the file and misread its parts would not do: the generator reads
+    # them unchecked, and what it then does differs between the C++ libraries.
+    Fault("fuzz-build-seed-generator-aborts", "fuzz-build", "the container parser counts the "
+          "footer's metadata a byte short, so it refuses every valid file, and the seed generator "
+          "aborts while fuzz-build runs it", EXIT_SEED_GENERATOR, "bad footer: metadata size"),
     Fault("fuzz-container-block-reserved", "fuzz-container", "the container parser stops "
           "refusing a block entry whose reserved field is not zero, so a file the writer cannot "
           "make is accepted", EXIT_LIBFUZZER, "check_container:", arguments=FUZZ_ARGUMENTS),
     Fault("container-block-crc-skipped", "dev-test", "a block lookup stops checking the "
-          "block's CRC32C", EXIT_CTEST, "ContainerBlock.RefusesAPayloadWhoseCrcDiffers",
+          "block's CRC32C", EXIT_CTEST, "ContainerBlock.RefusesAPayloadWhoseCrcDiffers (Failed)",
           arguments=("--test-regex", "ContainerBlock")),
     Fault("container-footer-offset-bound", "dev-test", "the trailer's footer offset bound is off "
           "by one, refusing a footer that ends exactly at the trailer", EXIT_CTEST,
-          "ContainerOpen.AcceptsTheSmallestFileAndEmptyParts",
+          "ContainerOpen.AcceptsTheSmallestFileAndEmptyParts (Failed)",
           arguments=("--test-regex", "ContainerOpen")),
     Fault("container-directory-sync-dropped", "dev-test", "the writer flushes the directory "
           "after the rename in page_cache mode instead of device_flush mode", EXIT_CTEST,
-          "ContainerCommit.EachModeMakesItsCallsInOrder",
+          "ContainerCommit.EachModeMakesItsCallsInOrder (Failed)",
           arguments=("--test-regex", "ContainerCommit")),
     Fault("crc32c-armv8-last-byte", "dev-test", "the ARMv8 CRC32C kernel drops an odd last byte",
-          EXIT_CTEST, "Crc32c.HardwareMatchesSoftwareOnRandomLengthsAndOffsets",
+          EXIT_CTEST, "Crc32c.HardwareMatchesSoftwareOnRandomLengthsAndOffsets (Failed)",
           arguments=("--test-regex", "Crc32c")),
     Fault("neon-add-base-tail-off-by-one", "dev-test", "the NEON frame-of-reference kernel "
           "starts its scalar tail one value late, so the first value past the whole steps keeps "
-          "its offset", EXIT_CTEST, "SimdKernels.AddBaseMatchesScalarOnEveryTail",
+          "its offset", EXIT_CTEST, "SimdKernels.AddBaseMatchesScalarOnEveryTail (Failed)",
           arguments=("--test-regex", "SimdKernels")),
     Fault("g1-store-alters-a-byte", "oracle", "the ITCH store's writer flips the low bit of every "
           "add order's shares, so record 2 re-serialises one bit off", CHECK_FAILED,
           "first difference: bytes at record 2, source byte"),
     Fault("itch-store-import-not-appended", "dev-test", "the ITCH store's writer stops appending "
           "an import to its locate's list, so the distances after it in the segment are off",
-          EXIT_CTEST, "ItchStoreReferences.AnOrderFromAnEarlierSegmentIsImportedOnceThenADistance",
+          EXIT_CTEST, "ItchStoreReferences.AnOrderFromAnEarlierSegmentIsImportedOnceThenADistance (Failed)",
           arguments=("--test-regex", "ItchStore")),
     # The fuzzer reaches a distance past its list only by chance: of four runs at seed 1, one
     # found it at 43 s and three did not, at 45 s and twice at 240 s. The unit test that sets
     # one is what reliably fails, so the fault is proven there.
     Fault("store-ref-distance-bound", "dev-test", "the ITCH store's segment decoder stops "
           "checking a reference distance against its locate's list", EXIT_CTEST,
-          "ItchStoreCorrupt.ValuesThatBreakTheRulesTyingColumnsTogether",
+          "ItchStoreCorrupt.ValuesThatBreakTheRulesTyingColumnsTogether (Failed)",
           arguments=STORE_CORRUPT),
     # fuzz_itch_store fails on what changes an accepted file's round trip: a field misread
     # comes back misread twice through the writer, on the first seeds.
@@ -916,109 +995,109 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     Fault("query-window-group-boundary", "dev-test", "the query's time zone map treats a seek "
           "group whose last time equals the window's start as before the window, an off-by-one "
-          "at the time boundary", EXIT_CTEST, "ItchQuery.BothPathsEqualTheColumnFormAtEveryBoundary",
+          "at the time boundary", EXIT_CTEST, "ItchQuery.BothPathsEqualTheColumnFormAtEveryBoundary (Failed)",
           arguments=("--test-regex", "ItchQuery\\.")),
     Fault("query-run-order-unchecked", "dev-test",
           "the run directory check stops refusing "
           "locate run ids that fall, refusing only a repeated one", EXIT_CTEST,
-          "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery", arguments=QUERY_CORRUPT),
+          "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)", arguments=QUERY_CORRUPT),
     Fault("store-piece-index-next", "dev-test",
           "the reader stops checking that a column's next piece "
           "carries the next piece index",
-          EXIT_CTEST, "ItchStoreCorrupt.PieceFields",
+          EXIT_CTEST, "ItchStoreCorrupt.PieceFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-piece-value-count", "dev-test",
           "the reader accepts a piece before a column's last that "
           "holds fewer than 16,384 values",
-          EXIT_CTEST, "ItchStoreCorrupt.PieceFields",
+          EXIT_CTEST, "ItchStoreCorrupt.PieceFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-segment-records-sum", "dev-test",
           "the reader stops comparing the type column's pieces "
           "together with the summary's records",
-          EXIT_CTEST, "ItchStoreCorrupt.PieceFields",
+          EXIT_CTEST, "ItchStoreCorrupt.PieceFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-metadata-records", "dev-test",
           "the summary parser accepts segment records below its "
           "own piece's values",
-          EXIT_CTEST, "ItchStoreCorrupt.PieceFields",
+          EXIT_CTEST, "ItchStoreCorrupt.PieceFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-run-start-floor", "dev-test",
           "the run directory check accepts a run starting where the "
           "run before it starts",
-          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields",
+          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-run-add-start-records", "dev-test",
           "the segment decoder stops comparing a run's add start "
           "with the adds stored before it",
-          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields",
+          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-run-index-repeated", "dev-test",
           "the locate column's decoder accepts a file position "
           "named by two records",
-          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields",
+          EXIT_CTEST, "ItchStoreCorrupt.LocateRunFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-time-base-unchecked", "dev-test",
           "the segment decoder stops comparing the stored time "
           "bases with the ones the restored times give",
-          EXIT_CTEST, "ItchStoreCorrupt.TimeBaseFields",
+          EXIT_CTEST, "ItchStoreCorrupt.TimeBaseFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-time-past-48-bits", "dev-test",
           "times restored from residuals are no longer checked "
           "against 48 bits",
-          EXIT_CTEST, "ItchStoreCorrupt.TimeBaseFields",
+          EXIT_CTEST, "ItchStoreCorrupt.TimeBaseFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-typed-after-raw", "dev-test",
           "the segment decoder accepts a typed record stored "
           "after a raw one",
-          EXIT_CTEST, "ItchStoreCorrupt.ATypedRecordStoredAfterARawOneIsRefused",
+          EXIT_CTEST, "ItchStoreCorrupt.ATypedRecordStoredAfterARawOneIsRefused (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-seek-file-max-time", "dev-test",
           "the seek index check accepts a file group's greatest "
           "time past 48 bits",
-          EXIT_CTEST, "ItchStoreCorrupt.SeekIndexFields",
+          EXIT_CTEST, "ItchStoreCorrupt.SeekIndexFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("store-seek-file-min-time", "dev-test",
           "the seek index check accepts a file group's least "
           "time above its greatest",
-          EXIT_CTEST, "ItchStoreCorrupt.SeekIndexFields",
+          EXIT_CTEST, "ItchStoreCorrupt.SeekIndexFields (Failed)",
           arguments=STORE_CORRUPT),
     Fault("query-run-id-unchecked", "dev-test",
           "the query takes the run at a locate's rank without "
           "checking that the run is the locate's",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-run-start-unchecked", "dev-test",
           "the query stops checking a run's start and end "
           "against each other and the typed records",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-add-start-unchecked", "dev-test",
           "the query stops comparing a run's add start with the "
           "adds of the records before the run",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-run-adds-unchecked", "dev-test",
           "the query stops checking a run's adds against its add "
           "starts before reading their sides",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-import-start-unchecked", "dev-test",
           "the query reads a run's imports past the run's "
           "import end",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-run-index-unchecked", "dev-test",
           "the query forms a file position from a gap without "
           "checking it against the records",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-time-past-48-bits", "dev-test",
           "the query stops checking a restored time against 48 "
           "bits",
-          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery",
+          EXIT_CTEST, "ItchQueryCorrupt.LocateRunFieldsRefusedByTheQuery (Failed)",
           arguments=QUERY_CORRUPT),
     Fault("query-cli-digest-ts", "dev-test", "the query worker's row digest puts every ts one "
-          "nanosecond late", EXIT_CTEST, "QueryCli.ServesEveryKindWithTheHarnessDigests",
+          "nanosecond late", EXIT_CTEST, "QueryCli.ServesEveryKindWithTheHarnessDigests (Failed)",
           arguments=("--test-regex", "QueryCli")),
     Fault("fuzz-itch-query-first-run-skipped", "fuzz-itch-query", "the symbol filter skips a "
           "locate's run when it is the segment's first, so its rows go missing", EXIT_LIBFUZZER,
@@ -1026,7 +1105,7 @@ FAULTS = (
     # Review RR-3: the query oracle's column form reads the type byte itself (RD-6), so a raw
     # row mapped wrong by row_values() no longer moves all three answers alike.
     Fault("query-raw-row-type-zeroed", "dev-test", "row_values() gives a raw row the type byte "
-          "0", EXIT_CTEST, "FuzzOracles.TheQueryOracleSeesASegmentBothPathsWouldSkip",
+          "0", EXIT_CTEST, "FuzzOracles.TheQueryOracleSeesASegmentBothPathsWouldSkip (Failed)",
           arguments=("--test-regex", "FuzzOracles")),
     Fault("g2-weakened-compare", "dev-test", "the oracle's compare ignores bit 0 and stops "
           "requiring the hashes to match", EXIT_CTEST, "Value of: report.passed()",
@@ -1523,7 +1602,7 @@ FAULTS = (
     Fault("guard-sub-resolution-data", "check-results", "a percentile below the timer's floor "
           "in a results file", CHECK_FAILED, "the timer can resolve", sub_resolution_percentile),
     Fault("guard-cpp-removed", "dev-test", "ResolutionGuard stops refusing a value below its "
-          "floor", EXIT_CTEST, "ResolutionGuard.RefusesAValueBelowTheFloor"),
+          "floor", EXIT_CTEST, "ResolutionGuard.RefusesAValueBelowTheFloor (Failed)"),
     Fault("compare-commit-mode", "check-compare", "QuestDB class B reads back commit mode nosync",
           CHECK_FAILED, "requested 'sync', in force 'nosync'", mismatched_commit_mode),
     Fault("compare-read-back", "check-compare", "a store failed its read-back", CHECK_FAILED,
@@ -3573,6 +3652,293 @@ FAULTS = (
     Fault("acceptance-cut-store-exits-0", "acceptance", "tick_query exits 0 after a store it "
           "could not open", CHECK_FAILED,
           "FAIL: test_a_cut_end_is_refused (__main__.DamagedStore"),
+    # The proof in parallel jobs: its split, its join, and faults run on one test file.
+    Fault("shards-fault-in-no-shard", "py-scripts",
+          "proof_shards.py drops a part's first shard where it has more than one, so its faults "
+          "are in none",
+          CHECK_FAILED,
+          "FAIL: test_every_listed_fault_is_in_one_shard (__main__.Split"),
+    Fault("shards-arm64-source-unknown", "py-scripts",
+          "proof_shards.py sends a fault in the ARMv8 CRC32C kernel to Linux, whose build leaves "
+          "that file out",
+          CHECK_FAILED,
+          "FAIL: test_an_arm64_fault_goes_to_macos_and_no_other_does (__main__.Split"),
+    Fault("shards-unbalanced", "py-scripts",
+          "proof_shards.py puts every fault of a part in one shard, past the length a job may run",
+          CHECK_FAILED,
+          "FAIL: test_no_shard_is_much_longer_than_the_longest_fault_needs (__main__.Split"),
+    Fault("join-other-key-taken", "py-scripts",
+          "proof_shards.py joins a record made at another content key",
+          CHECK_FAILED,
+          "FAIL: test_another_content_key_is_refused (__main__.Join"),
+    Fault("join-stale-fingerprint-taken", "py-scripts",
+          "proof_shards.py joins an entry whose fingerprint is not the fault's now",
+          CHECK_FAILED,
+          "FAIL: test_a_stale_fingerprint_is_refused (__main__.Join"),
+    Fault("join-duplicate-taken", "py-scripts",
+          "proof_shards.py takes the later of two entries of one fault without a word",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_in_two_records_is_refused (__main__.Join"),
+    Fault("join-missing-fault-taken", "py-scripts",
+          "proof_shards.py joins shards that leave a listed fault without an entry",
+          CHECK_FAILED,
+          "FAIL: test_a_missing_fault_is_refused (__main__.Join"),
+    Fault("join-verdict-word-believed", "py-scripts",
+          "proof_shards.py takes an entry's word PROVEN without its baseline, exit code and "
+          "matched string",
+          CHECK_FAILED,
+          "FAIL: test_an_unproven_fault_is_refused_whatever_its_verdict_says (__main__.Join"),
+    Fault("join-place-unsaid-taken", "py-scripts",
+          "proof_shards.py joins an entry that does not name its compiler, CI run or shard",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_that_does_not_say_where_it_was_made_is_refused (__main__.Join"),
+    Fault("join-narrowed-with-no-clean-run-taken", "py-scripts",
+          "proof_shards.py joins a narrowed entry on another shard's clean run of the whole step",
+          CHECK_FAILED,
+          "FAIL: test_a_narrowed_fault_needs_the_whole_steps_clean_run_in_its_shard "
+          "(__main__.Join"),
+    Fault("join-narrowed-to-any-file-taken", "py-scripts",
+          "proof_shards.py joins an entry narrowed to a file that does not hold its fault's test",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_narrowed_to_another_file_or_silently_is_refused (__main__.Join"),
+    Fault("join-refusal-still-written", "py-scripts",
+          "proof_shards.py writes the joined record after listing why it must not",
+          CHECK_FAILED,
+          "FAIL: test_a_refusal_exits_1_and_writes_nothing (__main__.JoinFiles"),
+    Fault("join-some-faults-over-the-record", "py-scripts",
+          "proof_shards.py writes the join of a few named faults over the committed record",
+          CHECK_FAILED,
+          "FAIL: test_some_faults_alone_never_become_the_committed_record (__main__.JoinFiles"),
+    Fault("prover-narrows-before-the-whole-step", "py-scripts",
+          "the prover proves a fault on one test file though the whole step has not passed on "
+          "the clean tree",
+          CHECK_FAILED,
+          "FAIL: test_nothing_is_narrowed_before_the_whole_step_passed_clean (__main__.Narrowing"),
+    Fault("prover-failed-whole-step-ignored", "py-scripts",
+          "the prover narrows faults, and records a clean run, after the whole step failed on "
+          "the clean tree",
+          CHECK_FAILED,
+          "FAIL: test_no_narrowed_fault_is_proven_where_the_whole_step_fails_clean "
+          "(__main__.Narrowing"),
+    Fault("prover-narrowing-not-in-the-entry", "py-scripts",
+          "the prover records a fault that ran one test file as one that ran the whole step",
+          CHECK_FAILED,
+          "FAIL: test_both_runs_are_of_the_one_file_and_the_entry_says_so (__main__.Narrowing"),
+    Fault("prover-narrowing-not-in-the-statement", "py-scripts",
+          "the record's statement is silent on its narrowed faults unless every one is",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("prover-narrowed-proof-kept-as-whole", "py-scripts",
+          "a run of the prover without --narrow keeps a stored proof made on one test file",
+          CHECK_FAILED,
+          "FAIL: test_a_narrowed_proof_is_kept_only_where_a_narrowed_one_is_asked_for "
+          "(__main__.Narrowing"),
+    Fault("prover-bytecode-kept", "py-scripts",
+          "the prover leaves Python's cached bytecode between runs, which can stand for a source "
+          "of the same size changed in the same second",
+          CHECK_FAILED,
+          "FAIL: test_cached_bytecode_is_dropped_before_each_run (__main__.Narrowing"),
+    Fault("check-sh-py-files-unknown-dropped", "py-scripts",
+          "check.sh passes py-scripts when --py-files names a file the step does not run",
+          CHECK_FAILED,
+          "FAIL: test_py_files_refuses_a_file_the_step_does_not_run (__main__.CheckScript"),
+    Fault("check-sh-py-files-unsaid", "py-scripts",
+          "check.sh's summary does not say that py-scripts ran only the files --py-files names",
+          CHECK_FAILED,
+          "FAIL: test_py_files_runs_only_the_named_files_and_says_so (__main__.CheckScript"),
+    Fault("render-narrowed-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some faults ran one test file, "
+          "not the whole step",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
+    Fault("writeup-narrowed-runs-uncounted", "py-scripts",
+          "render_writeup.py counts no fault of the record as run on one test file",
+          CHECK_FAILED,
+          "FAIL: test_the_faults_that_ran_part_of_their_step_are_counted (__main__.Prover"),
+    Fault("proof-workflow-starts-on-push", "py-scripts",
+          "the proof's workflow starts on every push, not only by hand",
+          CHECK_FAILED,
+          "FAIL: test_it_starts_only_by_hand_with_no_secret_and_read_only (__main__.Workflow"),
+    Fault("actionlint-broken-proof-workflow", "actionlint", "the proof's workflow names a matrix "
+          "key that does not exist", CHECK_FAILED, "no_such_runner", break_proof_workflow),
+    Fault("shards-host-ignored", "py-scripts",
+          "proof_shards.py plans every part's shards when one is named, so a run waits on macOS "
+          "runners",
+          CHECK_FAILED,
+          "FAIL: test_each_parts_shards_are_the_same_planned_alone_or_together (__main__.Split"),
+    Fault("join-one-host-over-the-record", "py-scripts",
+          "proof_shards.py writes one part's faults alone over the committed record",
+          CHECK_FAILED,
+          "FAIL: test_one_parts_faults_are_joined_apart_and_then_with_the_rest "
+          "(__main__.JoinFiles"),
+    Fault("join-local-run-at-another-key-taken", "py-scripts",
+          "proof_shards.py joins a record made outside CI whatever its content key",
+          CHECK_FAILED,
+          "FAIL: test_a_shard_run_outside_ci_is_joined_only_at_this_key_and_these_fingerprints "
+          "(__main__.Join"),
+    Fault("prover-local-runs-unsaid", "py-scripts",
+          "the record's statement does not say that some of its runs were made outside CI",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_runs_ci_did_not_make (__main__.Narrowing"),
+    Fault("render-local-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some runs were made outside CI",
+          CHECK_FAILED,
+          "FAIL: test_runs_made_outside_ci_are_said_to_be_so (__main__.ProofsBlockTest"),
+    Fault("prover-clean-log-not-asked", "py-scripts",
+          "prove_checks.py proves a fault by a string its clean run's log holds already",
+          CHECK_FAILED,
+          "FAIL: test_an_expected_string_already_in_the_clean_log_proves_nothing "
+          "(__main__.CleanLog"),
+    Fault("prover-ctest-names-a-passing-test", "py-scripts",
+          "a dev-test fault expects the bare name of its test, which ctest prints of a passing "
+          "test too",
+          CHECK_FAILED,
+          "FAIL: test_a_ctest_fault_that_names_a_test_names_its_failure (__main__.CleanLog"),
+    Fault("prover-other-commits-narrowed-proof-kept", "py-scripts",
+          "prove_checks.py keeps a narrowed proof made after the whole step passed at another "
+          "commit",
+          CHECK_FAILED,
+          "FAIL: test_a_narrowed_proof_of_another_commit_is_made_again_after_the_whole_step "
+          "(__main__.Narrowing"),
+    Fault("prover-local-run-recorded-as-ci", "py-scripts",
+          "prove_checks.py records a run id found outside GitHub Actions as a CI run",
+          CHECK_FAILED,
+          "FAIL: test_a_run_id_outside_github_actions_is_not_recorded_as_ci (__main__.Narrowing"),
+    Fault("prover-tests-at-once-unsaid", "py-scripts",
+          "the record's statement does not say that ctest ran several tests at once in some runs",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_where_tests_ran_at_once (__main__.Narrowing"),
+    Fault("prover-tests-at-once-in-every-step", "py-scripts",
+          "prove_checks.py sets the number of tests at once for steps whose entries do not say so",
+          CHECK_FAILED,
+          "FAIL: test_tests_run_at_once_only_where_asked_and_only_in_ctest_steps "
+          "(__main__.CleanLog"),
+    Fault("join-clean-log-not-asked", "py-scripts",
+          "proof_shards.py joins an entry whose expected string was in its clean run's log",
+          CHECK_FAILED,
+          "FAIL: test_an_unproven_fault_is_refused_whatever_its_verdict_says (__main__.Join"),
+    Fault("join-commits-mixed", "py-scripts",
+          "proof_shards.py joins entries made at two commits",
+          CHECK_FAILED,
+          "FAIL: test_entries_of_different_commits_are_refused (__main__.Join"),
+    Fault("join-other-shard-taken", "py-scripts",
+          "proof_shards.py joins an entry made in another shard than the one that has its fault",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_of_another_shard_or_platform_than_its_faults_is_refused "
+          "(__main__.Join"),
+    Fault("join-other-platform-taken", "py-scripts",
+          "proof_shards.py joins an arm64 fault's entry made on x86-64",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_of_another_shard_or_platform_than_its_faults_is_refused "
+          "(__main__.Join"),
+    Fault("join-blank-ci-run-taken", "py-scripts",
+          "proof_shards.py joins an entry whose CI run is blank",
+          CHECK_FAILED,
+          "FAIL: test_a_ci_run_that_is_no_run_id_is_refused (__main__.Join"),
+    Fault("join-changed-what-taken", "py-scripts",
+          "proof_shards.py joins an entry that describes another fault than the listed one",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_that_expected_something_else_is_refused (__main__.Join"),
+    Fault("join-narrowing-nulled-taken", "py-scripts",
+          "proof_shards.py joins a narrowed entry whose narrowed_to was set to null",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_narrowed_to_another_file_or_silently_is_refused (__main__.Join"),
+    Fault("proof-workflow-hosts-in-one-queue", "py-scripts",
+          "a macOS run of the proof workflow holds up the branch's Linux run",
+          CHECK_FAILED,
+          "FAIL: test_a_run_of_one_part_does_not_wait_for_another_parts (__main__.Workflow"),
+    Fault("join-older-commit-than-head-taken", "py-scripts",
+          "proof_shards.py joins entries that agree on a commit earlier than HEAD",
+          CHECK_FAILED,
+          "FAIL: test_entries_all_of_another_commit_than_head_are_refused (__main__.Join"),
+    Fault("join-changed-tree-under-the-last-fault", "py-scripts",
+          "proof_shards.py adds the last fault to entries of a commit whose planted faults "
+          "differ from HEAD's",
+          CHECK_FAILED,
+          "FAIL: test_the_last_fault_is_named_until_a_second_join_adds_it (__main__.JoinFiles"),
+    Fault("join-part-of-a-step-taken-as-whole", "py-scripts",
+          "proof_shards.py joins an entry that calls part of a step the whole",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_that_hides_what_it_ran_is_refused (__main__.Join"),
+    Fault("shards-parts-not-apart", "py-scripts",
+          "proof_shards.py puts the faults of py-scripts in the other steps' shards, so neither "
+          "part can run first",
+          CHECK_FAILED,
+          "FAIL: test_each_part_holds_its_own_steps (__main__.Split"),
+    Fault("prover-filtered-runs-uncounted", "py-scripts",
+          "the record's statement leaves out the runs that --test-regex or --tidy-files narrowed",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("prover-filtered-run-called-whole", "py-scripts",
+          "prove_checks.py records a clang-tidy run of one file as the whole step",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("render-filtered-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some faults ran only some of "
+          "their step's tests",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
+    Fault("prover-value-test-found-by-one-ctest", "py-scripts",
+          "a fault looks for its test by a name that ctest prints on macOS alone, so the step "
+          "finds no test on Linux",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_of_a_test_that_takes_a_value_fits_what_either_ctest_prints "
+          "(__main__.CleanLog"),
+    Fault("record-check-unlike-its-entries-passes", "py-scripts",
+          "proof_shards.py check passes a record whose statement its entries do not make",
+          CHECK_FAILED,
+          "FAIL: test_the_committed_record_is_checked_as_the_whole_proof (__main__.JoinFiles"),
+    Fault("record-check-of-some-faults-passes", "py-scripts",
+          "proof_shards.py check passes a record that lacks the last fault",
+          CHECK_FAILED,
+          "FAIL: test_the_committed_record_is_checked_as_the_whole_proof (__main__.JoinFiles"),
+    Fault("prover-entries-left-alone-unjudged", "py-scripts",
+          "a run of some faults leaves the entry of another whose patch changed since",
+          CHECK_FAILED,
+          "FAIL: test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand "
+          "(__main__.Narrowing"),
+    Fault("prover-entries-left-alone-commit-unjudged", "py-scripts",
+          "a run of some faults leaves the entry of another made at a commit that HEAD differs "
+          "from",
+          CHECK_FAILED,
+          "FAIL: test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand "
+          "(__main__.Narrowing"),
+    Fault("prover-last-fault-added-unjudged", "py-scripts",
+          "prove_checks.py adds the last fault to a record without judging its other entries as "
+          "the join does",
+          CHECK_FAILED,
+          "FAIL: test_the_last_fault_is_not_added_to_a_record_here (__main__.Narrowing"),
+    Fault("record-exception-takes-any-file", "py-scripts",
+          "an entry stands at a HEAD whose planted faults changed since its commit",
+          CHECK_FAILED,
+          "FAIL: test_any_other_file_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-pages-not-made-again", "py-scripts",
+          "an entry stands at a HEAD whose essay was edited by hand since its commit",
+          CHECK_FAILED,
+          "FAIL: test_a_hand_edit_of_a_page_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-readme-by-name", "py-scripts",
+          "an entry stands at a HEAD whose README was edited by hand since its commit",
+          CHECK_FAILED,
+          "FAIL: test_a_hand_edit_of_a_page_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-in-a-changed-work-tree", "py-scripts",
+          "the pages are made again from a work tree that differs from HEAD",
+          CHECK_FAILED,
+          "FAIL: test_what_cannot_be_compared_is_no_stand (__main__.BesideTheRecord"),
+    Fault("prover-page-fault-voided-by-the-record", "py-scripts",
+          "committing the proof record voids the faults that edit the README",
+          CHECK_FAILED,
+          "FAIL: test_committing_the_record_leaves_a_page_faults_fingerprint "
+          "(__main__.BesideTheRecord"),
+    Fault("prover-other-faulted-run-unsaid", "py-scripts",
+          "the record's statement says a faulted run was of the clean run's tests where it was "
+          "of others",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("render-other-faulted-run-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that a faulted run was of other "
+          "tests than the clean one",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
@@ -3680,14 +4046,80 @@ def patched_paths(patch_text):
 
 @functools.cache
 def head_blobs():
-    """Every committed file's blob id at HEAD."""
+    """Every committed file's blob id at HEAD, but for README.md a digest of its text without the
+    paragraph render_results.py makes from the record: committing the record changes that text
+    alone, and would else void the faults that edit the page."""
     listing = git_in(REPO_ROOT, "ls-tree", "-r", "-z", "HEAD")
     blobs = {}
     for entry in listing.split("\0"):
         if "\t" in entry:
             meta, path = entry.split("\t", 1)
             blobs[path] = meta.split()[2]
+    if "README.md" in blobs:
+        page = without_proofs_paragraph(committed_text("HEAD", "README.md"))
+        blobs["README.md"] = hashlib.sha256(page.encode()).hexdigest()
     return blobs
+
+
+def committed_text(commit, path):
+    done = run(["git", "-C", str(REPO_ROOT), "show", f"{commit}:{path}"])
+    if done.returncode != 0:
+        raise RuntimeError(f"git show {commit}:{path}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def without_proofs_paragraph(page):
+    return PROOFS_PARAGRAPH.sub(r"\1\2", page)
+
+
+def head_commit():
+    return git_in(REPO_ROOT, "rev-parse", "HEAD")[:12]
+
+
+def changed_beside_the_record(commit):
+    """What, beside the proof record and the text made from it, differs between a commit and HEAD,
+    or "" if nothing does: only then does an entry made there stand at HEAD. The content key cannot
+    tell, for the faults, the prover and the pages are outside it. The pages are compared by
+    making them again, so a hand edit of either is a difference."""
+    if commit == head_commit():
+        return ""
+    if not re.fullmatch("[0-9a-f]{12}", str(commit)):
+        return f"{commit!r} is no commit id"
+    try:
+        changed = git_in(REPO_ROOT, "diff", "--no-renames", "--name-only", commit, "HEAD", "--")
+        if other := sorted(set(changed.splitlines()) - RECORD_FILES):
+            return f"changed since: {', '.join(other)}"
+        then, now = (without_proofs_paragraph(committed_text(at, "README.md"))
+                     for at in (commit, "HEAD"))
+        if then != now:
+            return "changed since: README.md, outside the paragraph made from the record"
+        if edited := git_in(REPO_ROOT, "status", "--porcelain", "--untracked-files=no"):
+            return f"the work tree is not HEAD's, so its pages cannot be made again: {edited}"
+    except RuntimeError as error:
+        return f"it cannot be compared with HEAD: {error}"
+    for script, *options in (("render_results.py", "--check", "--pages-only"),
+                             ("render_writeup.py", "--check")):
+        done = run([sys.executable, "-I", str(REPO_ROOT / "scripts" / script), *options])
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip().splitlines()
+            return (f"{script} makes another page than HEAD's from the committed record: "
+                    f"{said[-1] if said else f'exit {done.returncode}'}")
+    return ""
+
+
+def fallen_entries(entries):
+    """{fault id: why} of the entries that do not stand at HEAD."""
+    by_id, fallen = {fault.id: fault for fault in FAULTS}, {}
+    changed = {commit: changed_beside_the_record(commit)
+               for commit in {entry.get("commit") for entry in entries.values()}}
+    for name, entry in entries.items():
+        if name not in by_id:
+            fallen[name] = "it is listed no longer"
+        elif entry.get("fingerprint") != fingerprint(by_id[name]):
+            fallen[name] = "the fault, or what it edits, changed since"
+        elif changed[entry.get("commit")]:
+            fallen[name] = f"made at {entry.get('commit')}, {changed[entry.get('commit')]}"
+    return fallen
 
 
 def patch_of(fault):
@@ -3811,6 +4243,13 @@ def clean_tree():
     git_in(TREE, "clean", "--quiet", "-fd")
 
 
+def drop_bytecode():
+    """Python takes a cached module for its source by the source's size and its time in whole
+    seconds. One test file can run in under a second, so a fault of the same size could be read
+    as the clean module, or the clean module as the fault."""
+    git_in(TREE, "clean", "--quiet", "-fdx", "--", ":(glob)**/__pycache__/**")
+
+
 def check_environment():
     tools = REPO_ROOT / ".tools"
     env = dict(os.environ, CHECK_CMAKE_ARGS="-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
@@ -3839,12 +4278,17 @@ def read_summary(folder):
     return rows
 
 
-def run_check(fault, arguments, label, raw_folder):
+def run_check(fault, arguments, label, raw_folder, test_jobs=1):
+    drop_bytecode()
     logs = WORK / "check-logs"
     only = fault.check + (f",{fault.later_step}" if fault.later_step else "")
     command = [str(TREE / "scripts" / "check.sh"), "--log-dir", str(logs), "--only", only,
                *arguments]
-    done = run(command, cwd=TREE, env=check_environment())
+    env = check_environment()
+    env.pop("CTEST_PARALLEL_LEVEL", None)
+    if fault.check in CTEST_STEPS and test_jobs > 1:
+        env["CTEST_PARALLEL_LEVEL"] = str(test_jobs)
+    done = run(command, cwd=TREE, env=env)
     rows = read_summary(logs)
     status, code = rows.get(fault.check, ("NOT RUN", "-"))
     log_path = logs / f"{fault.check}.log"
@@ -3897,8 +4341,60 @@ def judge(fault, result):
     return "PROVEN"
 
 
-def prove(fault, raw_root):
+STEP_TESTS = []
+
+
+def step_tests():
+    """(test, class, file) of each method of a class the narrowed step's files define, read as
+    Python parses them, once. A cache by decorator would leave this code out of code_of."""
+    if STEP_TESTS:
+        return STEP_TESTS
+    for pattern in NARROWED_STEP_FILES:
+        for path in sorted(REPO_ROOT.glob(pattern)):
+            for item in ast.parse(path.read_text(encoding="utf-8")).body:
+                if isinstance(item, ast.ClassDef):
+                    STEP_TESTS.extend(
+                        (method.name, item.name, path.relative_to(REPO_ROOT).as_posix())
+                        for method in item.body if isinstance(method, ast.FunctionDef))
+    return STEP_TESTS
+
+
+def narrowed_file(fault):
+    """The one test file --narrow runs for a fault, or None where the whole step must run: a fault
+    of another step, one with arguments or a later step of its own, one that must pass, and one
+    whose expected string does not name one test, as unittest heads its failure, in one file."""
+    if (fault.check != NARROWED_STEP or fault.arguments or fault.fault_arguments
+            or fault.later_step or fault.tolerated or fault.control):
+        return None
+    named = re.match(r"(?:FAIL|ERROR): (test_\w+) \(__main__\.(\w+)", fault.expected_string)
+    if named is None:
+        return None
+    test, test_class = named.groups()
+    files = {path for name, owner, path in step_tests()
+             if name == test and owner.startswith(test_class)}
+    return files.pop() if len(files) == 1 else None
+
+
+def whole_step_passes(raw_root):
+    """Whether the narrowed step, whole, passes on the clean tree."""
+    clean_tree()
+    step = Fault(NARROWED_STEP, NARROWED_STEP, "the whole step on the clean tree", 0, "")
+    result = run_check(step, (), "clean", raw_root / "whole-step")
+    return result.script_exit == 0 and result.status == "PASS"
+
+
+def arguments_of(fault, narrowed_to):
+    """What check.sh is given besides the step, clean and faulted alike."""
+    return fault.arguments + (("--py-files", narrowed_to) if narrowed_to else ())
+
+
+def runs_whole_step(arguments):
+    return not NARROWING_OPTIONS & set(arguments)
+
+
+def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
     raw_folder = raw_root / fault.id
+    arguments = arguments_of(fault, narrowed_to)
     entry = {
         "fault_id": fault.id,
         "check": fault.check,
@@ -3907,21 +4403,36 @@ def prove(fault, raw_root):
         "fingerprint": fingerprint(fault),
         "expected_exit": fault.expected_exit,
         "expected_string": fault.expected_string,
+        "narrowed_to": narrowed_to,
+        "arguments": list(arguments),
+        "fault_arguments": list(fault.fault_arguments),
+        "whole_step": runs_whole_step(arguments),
+        "test_jobs": test_jobs if fault.check in CTEST_STEPS else None,
         "actual_exit": None,
         "matched_string": None,
         "baseline_passed": False,
+        "in_clean_log": None,
         "verdict": "NOT RUN",
     }
+    if narrowed_to and not may_narrow:
+        entry["verdict"] = "WHOLE STEP NOT CLEAN"
+        return entry
     clean_tree()
-    baseline = run_check(fault, fault.arguments, "baseline", raw_folder)
+    baseline = run_check(fault, arguments, "baseline", raw_folder, test_jobs)
     entry["baseline_passed"] = baseline.script_exit == 0 and baseline.status == "PASS"
     if not entry["baseline_passed"]:
         entry["verdict"] = "BASELINE FAILED"
         return entry
+    # ctest names the tests that pass too, so a string there can be no sign of the fault.
+    entry["in_clean_log"] = bool(fault.expected_string) and fault.expected_string in baseline.log
+    if entry["in_clean_log"]:
+        entry["verdict"] = "WRONG REASON: the expected string is in the clean run's log"
+        return entry
 
     apply_fault(fault)
     try:
-        result = run_check(fault, fault.arguments + fault.fault_arguments, "fault", raw_folder)
+        result = run_check(fault, arguments + fault.fault_arguments, "fault", raw_folder,
+                           test_jobs)
     finally:
         revert_fault(fault)
     entry["actual_exit"] = result.step_exit
@@ -3936,41 +4447,103 @@ def is_proven(entry):
                                                 entry.get("verdict") == "UNDETECTED")
 
 
-def load_results(key):
-    """The stored entries of a record of this schema made at this content key. A record of
+def load_record(key):
+    """The stored record, if it is of this schema and made at this content key. A record of
     another schema, another key or none counts for nothing: every fault is proven again."""
     if OUTPUT.exists():
         document = json.loads(OUTPUT.read_text())
         if (isinstance(document, dict) and document.get("schema") == SCHEMA
                 and document.get("content_key") == key):
-            return {entry["fault_id"]: entry for entry in document["faults"]}
+            return document
     return {}
 
 
-def write_results(key, commit, compiler, entries):
+def load_results(key):
+    """The stored entries that count at this content key, by fault id."""
+    return {entry["fault_id"]: entry for entry in load_record(key).get("faults", [])}
+
+
+def made_here(compiler, shard):
+    """Where an entry, or a clean run of the whole step, is made. The commit is HEAD's, whose
+    faults and prover the content key leaves out. A run counts as CI's only where the
+    environment says it is GitHub Actions': nothing here can check that word."""
+    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    return {"commit": head_commit(),
+            "platform": f"{platform.system()} {platform.machine()}", "compiler": compiler,
+            "ci_run": os.environ.get("GITHUB_RUN_ID") if in_ci else None, "shard": shard}
+
+
+def record_of(key, commit, entries, clean_runs):
+    """The record as it is written, its statement worded for what it holds."""
     ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]
-    document = {
+    partial = [entry for entry in ordered if entry.get("whole_step") is False]
+    narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
+    statement = ("Each fault ran in a throwaway clone. Baseline passed, the fault applied, the "
+                 "same step failed with this exit code and string, the fault reverted.")
+    if partial:
+        statement += (f" {len(partial)} of these {len(ordered)} runs did not run the whole step, "
+                      "clean or faulted: their whole_step is false.")
+    if narrowed:
+        statement += (f" In {narrowed} of them both runs were of the one {NARROWED_STEP} test "
+                      "file narrowed_to names. The whole step passed on the clean tree once in "
+                      "each run that did so, as whole_step_clean lists; it was not run whole with "
+                      "those faults applied.")
+    if len(partial) > narrowed:
+        statement += (f" In {len(partial) - narrowed} of them the clean run was of the tests or "
+                      "source files alone that --test-regex or --tidy-files in their arguments "
+                      "names, and whole_step_clean says nothing of their steps.")
+        others = sum(1 for entry in partial if entry.get("fault_arguments"))
+        statement += (" The faulted run was of the same ones" + (
+            f", but in {others}, where it was of what their fault_arguments name." if others
+            else "."))
+    at_once = [entry["test_jobs"] for entry in ordered if (entry.get("test_jobs") or 1) > 1]
+    if at_once:
+        statement += (f" In {len(at_once)} of these {len(ordered)} runs ctest ran up to "
+                      f"{max(at_once)} tests at once, clean and faulted alike, where check.sh runs "
+                      "them one at a time.")
+    local = sum(1 for entry in ordered if "ci_run" in entry and entry["ci_run"] is None)
+    if local:
+        statement += (f" {local} of these {len(ordered)} runs were made on a machine outside CI, "
+                      "not by a GitHub Actions run: their ci_run is null.")
+    return {
         "schema": SCHEMA,
         "content_key": key,
         "source_commit": commit,
-        "platform": f"{platform.system()} {platform.machine()}",
-        "compiler": compiler,
-        "statement": "Each fault ran in a throwaway clone. Baseline passed, the fault applied, "
-                     "the same step failed with this exit code and string, the fault reverted.",
+        "statement": statement,
+        "whole_step_clean": clean_runs,
+        "left_for_last": [fault.id for fault in FAULTS
+                          if fault.id in LEFT_FOR_LAST and fault.id not in entries],
         "faults": ordered,
     }
-    partial = OUTPUT.with_suffix(".partial")
+
+
+def write_record(path, document):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
     partial.write_text(json.dumps(document, indent=2) + "\n")
-    partial.replace(OUTPUT)
+    partial.replace(path)
+
+
+def write_results(key, commit, entries, clean_runs=()):
+    write_record(OUTPUT, record_of(key, commit, entries, list(clean_runs)))
 
 
 def main(argv=None):
+    global OUTPUT
     clear_git_variables()
     parser = argparse.ArgumentParser(description="Show every check failing on a fault.")
     parser.add_argument("--force", action="store_true", help="redo faults already proven")
     parser.add_argument("--only", help="comma-separated fault ids")
     parser.add_argument("--raw-logs", type=Path,
                         default=os.environ.get("CHECK_PROOF_LOGS") or WORK / "logs")
+    parser.add_argument("--narrow", action="store_true",
+                        help="run a py-scripts fault's one test file, not the whole step, once "
+                             "the whole step has passed clean")
+    parser.add_argument("--record", type=Path, default=OUTPUT,
+                        help="the record to resume and write, by default the committed one")
+    parser.add_argument("--test-jobs", type=int, default=1, metavar="N",
+                        help="how many tests ctest runs at once, in the steps that run it")
+    parser.add_argument("--shard", help="the name of the part of the proof this run is")
     parser.add_argument("--list", action="store_true", help="print the fault ids")
     parser.add_argument("--key", action="store_true",
                         help="print the content key of HEAD's tree and the source commit")
@@ -3996,28 +4569,59 @@ def main(argv=None):
         chosen = [fault for fault in FAULTS if fault.id in wanted]
 
     require_clean_tree()
-    compiler = compiler_name()
+    OUTPUT = args.record.resolve()
+    here = made_here(compiler_name(), args.shard)
     key, commit = content_key(), source_commit()
     entries = load_results(key)
+    clean_runs = load_record(key).get("whole_step_clean", [])
+    may_narrow = None
+    # What this run does not prove again must stand as it is, or the record would look whole. What
+    # it does is dropped now if its fault changed, so a run that stops halfway leaves none of it.
+    asked = {fault.id: fault for fault in chosen}
+    kept = {name: entry for name, entry in entries.items() if name not in asked}
+    entries = {name: entry for name, entry in entries.items()
+               if name in kept or entry.get("fingerprint") == fingerprint(asked[name])}
+    if kept and any(fault.id in LEFT_FOR_LAST for fault in chosen):
+        raise SystemExit("prove_checks: the last fault is added to a record by scripts/"
+                         "proof_shards.py last, which judges every other entry again")
+    if fallen := fallen_entries(kept):
+        raise SystemExit("prove_checks: the record holds entries that do not stand at HEAD, and "
+                         "this run would leave them there. Prove them too, or give --record "
+                         "another file:\n" + "\n".join(f"{name}: {why}" for name, why in
+                                                       fallen.items()))
     prepare_tree()
     args.raw_logs.mkdir(parents=True, exist_ok=True)
 
     failed = 0
     for fault in chosen:
         known = entries.get(fault.id)
-        current = known is not None and known.get("fingerprint") == fingerprint(fault)
+        # A narrowed proof stands only where a narrowed one is asked for, and at its own commit.
+        current = (known is not None and known.get("fingerprint") == fingerprint(fault)
+                   and (not known.get("narrowed_to")
+                        or (args.narrow and known.get("commit") == here["commit"])))
         if current and is_proven(known) and not args.force:
             print(f"{fault.id}: already {known['verdict']} at content key {short_key(key)}, "
                   f"source commit {commit}", flush=True)
             continue
-        print(f"{fault.id}: {fault.check} ...", flush=True)
-        entry = prove(fault, args.raw_logs)
+        narrowed_to = narrowed_file(fault) if args.narrow else None
+        if narrowed_to and may_narrow is None:
+            print(f"{NARROWED_STEP}: the whole step, clean ...", flush=True)
+            began = time.monotonic()
+            may_narrow = whole_step_passes(args.raw_logs)
+            clean = {"check": NARROWED_STEP, "passed": True, **here}
+            if may_narrow and clean not in clean_runs:
+                clean_runs.append(clean)
+            print(f"  passed {may_narrow}, {time.monotonic() - began:.0f} s", flush=True)
+        print(f"{fault.id}: {narrowed_to or fault.check} ...", flush=True)
+        began = time.monotonic()
+        entry = {**prove(fault, args.raw_logs, narrowed_to, may_narrow is True, args.test_jobs),
+                 **here}
         if fault.control:
             entry["control"] = True
         entries[fault.id] = entry
-        write_results(key, commit, compiler, entries)
+        write_results(key, commit, entries, clean_runs)
         print(f"  baseline {entry['baseline_passed']}, exit {entry['actual_exit']}, "
-              f"{entry['verdict']}", flush=True)
+              f"{entry['verdict']}, {time.monotonic() - began:.0f} s", flush=True)
         if not is_proven(entry):
             failed += 1
     print(f"{len(chosen) - failed} of {len(chosen)} faults as expected", flush=True)

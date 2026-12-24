@@ -1,0 +1,12 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..90d221e 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -334,6 +334,7 @@ def join_files(paths, output, only, part=None):
+     document = judged(paths, only, part)
+     if document is None:
+         print("proof_shards: so nothing is written", file=sys.stderr)
++        prove_checks.write_record(output, {})
+         return 1
+     prove_checks.write_record(output, document)
+     entries, left = document["faults"], document["left_for_last"]

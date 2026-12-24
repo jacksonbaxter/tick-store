@@ -8,10 +8,13 @@ a detection can be wrong, a build error above all. The rest ties the fault list 
 every check has a fault, and every patch in faults/ is used.
 """
 
+import contextlib
 import dataclasses
 import importlib.util
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -410,7 +413,7 @@ class ContentKey(unittest.TestCase):
         self.assertEqual(self.key(other), self.key(first))
         entry = {"fault_id": FAULT.id, "fingerprint": "f" * 12, "verdict": "PROVEN"}
         with unittest.mock.patch.object(prove, "FAULTS", (FAULT,)):
-            prove.write_results(self.key(first), first[:12], "a compiler", {FAULT.id: entry})
+            prove.write_results(self.key(first), first[:12], {FAULT.id: entry})
         scratch_git(self.root, "checkout", "-q", "--detach", other)
         self.assertEqual(scratch_git(self.root, "rev-parse", "HEAD"), other)
         self.assertEqual(prove.load_results(self.key()), {FAULT.id: entry})
@@ -468,6 +471,413 @@ class ContentKey(unittest.TestCase):
         self.assertEqual(prove.load_results(self.key()), {})
         self.record(schema="tick-store-check-proofs-1")
         self.assertEqual(prove.load_results(self.key()), {})
+
+
+class CleanLog(unittest.TestCase):
+    """ctest names the tests that pass as well as those that fail, so a fault that broke another
+    test than its own was once PROVEN by its own test's name on a line that said Passed."""
+
+    CLEAN = "1/2 Test #1: Suite.Named ....   Passed\n2/2 Test #2: Suite.Other ....   Passed\n"
+    FAULTED = ("1/2 Test #1: Suite.Named ....   Passed\n2/2 Test #2: Suite.Other ....***Failed\n"
+               "The following tests FAILED:\n\t  2 - Suite.Other (Failed)\n")
+
+    def prove(self, expected_string, clean, faulted):
+        fault = prove.Fault("example", "dev-test", "an example", 8, expected_string)
+        runs = [run_of(0, "PASS", 0, clean), run_of(1, "FAIL", 8, faulted)]
+        with unittest.mock.patch.multiple(
+                prove, run_check=lambda *a: runs.pop(0), clean_tree=lambda: None,
+                apply_fault=lambda fault: None, revert_fault=lambda fault: None,
+                fingerprint=lambda fault: "f" * 12):
+            return prove.prove(fault, Path("raw"))
+
+    def test_an_expected_string_already_in_the_clean_log_proves_nothing(self):
+        for expected in ("Suite.Named", "Suite.Other"):
+            with self.subTest(expected=expected):
+                entry = self.prove(expected, self.CLEAN, self.FAULTED)
+                self.assertEqual(entry["verdict"], "WRONG REASON: the expected string is in the "
+                                                   "clean run's log")
+                self.assertIs(entry["in_clean_log"], True)
+
+    def test_another_tests_failure_is_not_the_named_tests(self):
+        entry = self.prove("Suite.Named (Failed)", self.CLEAN, self.FAULTED)
+        self.assertIn("WRONG REASON", entry["verdict"])
+        entry = self.prove("Suite.Other (Failed)", self.CLEAN, self.FAULTED)
+        self.assertEqual((entry["verdict"], entry["in_clean_log"]), ("PROVEN", False))
+
+    def test_a_ctest_fault_that_names_a_test_names_its_failure(self):
+        bare = [fault.id for fault in prove.FAULTS if fault.check in prove.CTEST_STEPS
+                and re.fullmatch(r"\w+\.\w+(/\w+)?", fault.expected_string)]
+        self.assertEqual(bare, [])
+
+    def test_a_fault_of_a_test_that_takes_a_value_fits_what_either_ctest_prints(self):
+        # One ctest names it Suite.Test/value, another adds "  # GetParam() = 7". On Linux the
+        # first form alone found no test, or not its failure.
+        with_value = [fault for fault in prove.FAULTS if fault.check in prove.CTEST_STEPS
+                      and re.search(r"\w\.\w+/\w+", fault.expected_string)]
+        self.assertEqual(len(with_value), 9)
+        for fault in with_value:
+            with self.subTest(fault=fault.id):
+                named = re.fullmatch(r"\[  FAILED  \] (\w+/\w+\.\w+/\w+), where GetParam\(\) = ",
+                                     fault.expected_string)
+                self.assertTrue(named, fault.expected_string)
+                regex = fault.arguments[fault.arguments.index("--test-regex") + 1]
+                for name in (named[1], f"{named[1]}  # GetParam() = 7"):
+                    self.assertRegex(name, regex)
+
+    def test_tests_run_at_once_only_where_asked_and_only_in_ctest_steps(self):
+        for check, jobs, level in (("dev-test", 4, "4"), ("dev-test", 1, None),
+                                   ("py-scripts", 4, None)):
+            with self.subTest(check=check, jobs=jobs):
+                seen = []
+
+                def run(command, **options):
+                    seen.append(options["env"].get("CTEST_PARALLEL_LEVEL"))
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                raw = SCRATCH_ROOT / "raw"
+                with unittest.mock.patch.multiple(prove, run=run, drop_bytecode=lambda: None,
+                                                  read_summary=lambda folder: {}), \
+                        unittest.mock.patch.dict(os.environ, {"CTEST_PARALLEL_LEVEL": "9"}):
+                    prove.run_check(dataclasses.replace(FAULT, check=check), (), "clean", raw, jobs)
+                self.assertEqual(seen, [level])
+
+
+NARROWED = prove.Fault("narrowed", "py-scripts", "an example", 1,
+                       "FAIL: test_the_expected_failure_is_proven (__main__.Verd")
+THIS_FILE = "tests/scripts/test_prove_checks.py"
+
+
+class Narrowing(unittest.TestCase):
+    """--narrow runs one test file for a fault only where that file's failure is the whole
+    step's, and judges it as any other."""
+
+    def run_with(self, fault, *results, **options):
+        """prove() on a fault with these runs of its step, and the arguments each was given."""
+        given = []
+
+        def run_check(fault, arguments, label, raw_folder, test_jobs=1):
+            given.append(arguments)
+            return results[len(given) - 1]
+        with unittest.mock.patch.multiple(
+                prove, run_check=run_check, clean_tree=lambda: None, apply_fault=lambda fault: None,
+                revert_fault=lambda fault: None, fingerprint=lambda fault: "f" * 12):
+            return prove.prove(fault, Path("raw"), **options), given
+
+    def test_a_fault_that_names_one_test_is_narrowed_to_its_file(self):
+        self.assertEqual(prove.narrowed_file(NARROWED), THIS_FILE)
+
+    def test_any_other_fault_runs_the_whole_step(self):
+        for change in ({"check": "py-compare"}, {"expected_string": "no test is named here"},
+                       {"expected_string": "FAIL: test_no_such_test (__main__.Verdict"},
+                       {"expected_string": "FAIL: test_the_expected_failure_is_proven "
+                                           "(__main__.AnotherClass"},
+                       {"arguments": ("--quick",)}, {"fault_arguments": ("--quick",)},
+                       {"later_step": "hygiene"}, {"tolerated": True}, {"control": True}):
+            with self.subTest(change=change):
+                self.assertIsNone(prove.narrowed_file(dataclasses.replace(NARROWED, **change)))
+
+    def test_the_files_are_those_the_step_runs(self):
+        text = (REPO_ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
+        self.assertIn(f"local all=({' '.join(prove.NARROWED_STEP_FILES)}) ", text)
+
+    def test_both_runs_are_of_the_one_file_and_the_entry_says_so(self):
+        failed = run_of(1, "FAIL", 1, NARROWED.expected_string + "ict")
+        entry, given = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), failed,
+                                     narrowed_to=THIS_FILE, may_narrow=True)
+        self.assertEqual(given, [("--py-files", THIS_FILE)] * 2)
+        self.assertEqual((entry["verdict"], entry["narrowed_to"]), ("PROVEN", THIS_FILE))
+        self.assertEqual((entry["arguments"], entry["whole_step"]),
+                         (["--py-files", THIS_FILE], False))
+        entry, given = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), failed)
+        self.assertEqual((given, entry["narrowed_to"]), ([(), ()], None))
+
+    def test_a_narrowed_fault_needs_the_expected_text_and_a_failure(self):
+        for result, verdict in ((run_of(0, "PASS", 0, ""), "UNDETECTED"),
+                                (run_of(1, "FAIL", 1, "FAIL: test_another"), "WRONG REASON: the "
+                                 "expected string is not in the log")):
+            with self.subTest(verdict=verdict):
+                entry, _ = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), result,
+                                         narrowed_to=THIS_FILE, may_narrow=True)
+                self.assertEqual(entry["verdict"], verdict)
+
+    def test_nothing_is_narrowed_before_the_whole_step_passed_clean(self):
+        failed = run_of(1, "FAIL", 1, NARROWED.expected_string)
+        entry, given = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), failed,
+                                     narrowed_to=THIS_FILE)
+        self.assertEqual(given, [])
+        self.assertFalse(prove.is_proven(entry), entry)
+
+    def run_main(self, record, *arguments, whole_step=True, commit="0123456789ab",
+                 actions="true"):
+        """main() over FAULTS of one narrowed fault under two ids, with each step's run made up:
+        its exit code, the times the whole step ran clean, and the record written."""
+        faults = (NARROWED, dataclasses.replace(NARROWED, id="narrowed-too"))
+        clean_runs = []
+
+        def whole_step_passes(raw_root):
+            clean_runs.append(raw_root)
+            return whole_step
+
+        def run_check(fault, arguments, label, raw_folder, test_jobs=1):
+            return (run_of(0, "PASS", 0, "") if label == "baseline"
+                    else run_of(1, "FAIL", 1, NARROWED.expected_string))
+        nothing = dict.fromkeys(("clear_git_variables", "require_clean_tree", "prepare_tree",
+                                 "clean_tree"), lambda *a: None)
+        with unittest.mock.patch.multiple(
+                prove, FAULTS=faults, whole_step_passes=whole_step_passes, run_check=run_check,
+                apply_fault=lambda fault: None, revert_fault=lambda fault: None,
+                compiler_name=lambda: "a compiler", content_key=lambda: "sha256:" + "a" * 64,
+                source_commit=lambda: "0123456789ab", fingerprint=lambda fault: "f" * 12,
+                git_in=lambda root, *arguments: commit + "0" * 28, OUTPUT=prove.OUTPUT,
+                changed_beside_the_record=lambda at: "" if at == commit else "changed since: x",
+                **nothing), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7",
+                                                      "GITHUB_ACTIONS": actions}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = prove.main(["--record", str(record), "--raw-logs", str(record.parent),
+                               "--shard", "linux-01", *arguments])
+        return code, len(clean_runs), json.loads(record.read_text())
+
+    def scratch_record(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, root)
+        return root / "record.json"
+
+    def test_the_whole_step_runs_clean_once_and_the_record_says_where(self):
+        code, clean_runs, record = self.run_main(self.scratch_record(), "--narrow")
+        self.assertEqual((code, clean_runs), (0, 1))
+        where = {"commit": "0123456789ab",
+                 "platform": f"{prove.platform.system()} {prove.platform.machine()}",
+                 "compiler": "a compiler", "ci_run": "7", "shard": "linux-01"}
+        self.assertEqual(record["whole_step_clean"],
+                         [{"check": "py-scripts", "passed": True, **where}])
+        for entry in record["faults"]:
+            self.assertEqual({name: entry[name] for name in where}, where)
+            self.assertEqual((entry["verdict"], entry["narrowed_to"]), ("PROVEN", THIS_FILE))
+
+    def test_no_narrowed_fault_is_proven_where_the_whole_step_fails_clean(self):
+        code, clean_runs, record = self.run_main(self.scratch_record(), "--narrow",
+                                                 whole_step=False)
+        self.assertEqual((code, clean_runs, record["whole_step_clean"]), (1, 1, []))
+        self.assertEqual({entry["verdict"] for entry in record["faults"]},
+                         {"WHOLE STEP NOT CLEAN"})
+
+    def test_a_narrowed_proof_is_kept_only_where_a_narrowed_one_is_asked_for(self):
+        path = self.scratch_record()
+        _, _, first = self.run_main(path, "--narrow")
+        code, clean_runs, again = self.run_main(path, "--narrow")
+        self.assertEqual((code, clean_runs, again), (0, 0, first))
+        code, clean_runs, whole = self.run_main(path)
+        self.assertEqual((code, clean_runs), (0, 0))
+        self.assertEqual([entry["narrowed_to"] for entry in whole["faults"]], [None, None])
+
+    def test_a_narrowed_proof_of_another_commit_is_made_again_after_the_whole_step(self):
+        # The whole step reads the faults and the prover, which the content key leaves out.
+        path = self.scratch_record()
+        self.run_main(path, "--narrow")
+        code, clean_runs, record = self.run_main(path, "--narrow", commit="ba9876543210")
+        self.assertEqual((code, clean_runs), (0, 1))
+        self.assertEqual({entry["commit"] for entry in record["faults"]}, {"ba9876543210"})
+
+    def test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand(self):
+        path = self.scratch_record()
+        self.run_main(path, "--narrow")
+        before = path.read_bytes()
+        # At another commit whose tree differs by more than the record, then with a fault changed.
+        with self.assertRaisesRegex(SystemExit, "narrowed-too: made at 0123456789ab, changed "):
+            self.run_main(path, "--narrow", "--only", "narrowed", commit="ba9876543210")
+        document = json.loads(before)
+        document["faults"][1]["fingerprint"] = "e" * 12
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "narrowed-too: the fault, or what it edits, "):
+            self.run_main(path, "--narrow", "--only", "narrowed")
+        self.assertEqual(json.loads(path.read_text()), document)
+        # The one that changed can be proven alone, for the other stands.
+        self.assertEqual(self.run_main(path, "--narrow", "--only", "narrowed-too")[0], 0)
+
+    def test_the_last_fault_is_not_added_to_a_record_here(self):
+        path = self.scratch_record()
+        self.run_main(path, "--narrow", "--only", "narrowed")
+        with unittest.mock.patch.object(prove, "LEFT_FOR_LAST", ("narrowed-too",)), \
+                self.assertRaisesRegex(SystemExit, "proof_shards.py last"):
+            self.run_main(path, "--narrow", "--only", "narrowed-too")
+
+    def test_a_run_id_outside_github_actions_is_not_recorded_as_ci(self):
+        for actions in ("", "false"):
+            with self.subTest(actions=actions):
+                _, _, record = self.run_main(self.scratch_record(), "--narrow", actions=actions)
+                self.assertEqual({entry["ci_run"] for entry in record["faults"]}, {None})
+
+    def test_the_record_says_how_many_did_not_run_the_whole_step(self):
+        # Counted from the entries the prover makes, one of each kind.
+        filtered = [dataclasses.replace(FAULT, id=f"filtered{option}", arguments=(option, "One"))
+                    for option in ("--test-regex", "--tidy-files")]
+        filtered[1] = dataclasses.replace(filtered[1], fault_arguments=("--tidy-files", "Two"))
+        faults, entries = (FAULT, NARROWED, *filtered), {}
+        for fault in faults:
+            only = THIS_FILE if fault is NARROWED else None
+            entry, given = self.run_with(fault, run_of(0, "PASS", 0, ""), run_of(1, "FAIL", 1, ""),
+                                         narrowed_to=only, may_narrow=True)
+            self.assertEqual(given, [tuple(entry["arguments"]),
+                                     (*entry["arguments"], *entry["fault_arguments"])])
+            self.assertIs(entry["whole_step"], fault is FAULT, fault.id)
+            entries[fault.id] = entry
+
+        def said():
+            return prove.record_of("key", "commit", entries, [])["statement"]
+        with unittest.mock.patch.object(prove, "FAULTS", faults):
+            self.assertIn("3 of these 4 runs did not run the whole step, clean or faulted", said())
+            self.assertIn("In 1 of them both runs were of the one py-scripts test file", said())
+            self.assertIn("In 2 of them the clean run was of the tests or source files alone",
+                          said())
+            self.assertIn("The faulted run was of the same ones, but in 1, where it was of what "
+                          "their fault_arguments name.", said())
+            del entries[NARROWED.id]
+            self.assertIn("2 of these 3 runs did not run the whole step, clean or faulted", said())
+            self.assertNotIn("py-scripts", said())
+            for fault in filtered:
+                del entries[fault.id]
+            self.assertNotIn("the whole step", said())
+
+    def test_the_record_says_where_tests_ran_at_once(self):
+        entries = {FAULT.id: {"fault_id": FAULT.id, "test_jobs": 4},
+                   NARROWED.id: {"fault_id": NARROWED.id, "test_jobs": None}}
+        with unittest.mock.patch.object(prove, "FAULTS", (FAULT, NARROWED)):
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertIn("In 1 of these 2 runs ctest ran up to 4 tests at once", said)
+            entries[FAULT.id]["test_jobs"] = 1
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertNotIn("at once", said)
+
+    def test_the_record_says_how_many_runs_ci_did_not_make(self):
+        entries = {FAULT.id: {"fault_id": FAULT.id, "ci_run": None},
+                   NARROWED.id: {"fault_id": NARROWED.id, "ci_run": "7"}}
+        with unittest.mock.patch.object(prove, "FAULTS", (FAULT, NARROWED)):
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertIn("1 of these 2 runs were made on a machine outside CI", said)
+            entries[FAULT.id]["ci_run"] = "7"
+            said = prove.record_of("key", "commit", entries, [])["statement"]
+            self.assertNotIn("outside CI", said)
+
+    def test_cached_bytecode_is_dropped_before_each_run(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.addCleanup(shutil.rmtree, root)
+        scratch_git(root, "init", "-q")
+        scratch_git(root, "config", "gc.auto", "0")
+        scratch_git(root, "config", "maintenance.auto", "false")
+        for name in (".gitignore", "scripts/a.py", "scripts/__pycache__/a.pyc", "build/kept"):
+            scratch_write(root, name, "__pycache__/\nbuild/\n")
+        with unittest.mock.patch.multiple(prove, TREE=root, WORK=root / "build" / "work",
+                                          run=lambda *a, **k: subprocess.CompletedProcess(a, 0,
+                                                                                          "", ""),
+                                          git_in=scratch_git):
+            prove.run_check(NARROWED, (), "clean", root / "build" / "raw")
+        self.assertFalse((root / "scripts" / "__pycache__" / "a.pyc").exists())
+        self.assertTrue((root / "build" / "kept").exists())
+
+
+class BesideTheRecord(unittest.TestCase):
+    """What may change between an entry's commit and HEAD: the record, and what the two pages make
+    from it. Each page's script here makes it from the record, as the real ones do."""
+
+    RESULTS = """import sys, pathlib
+assert sys.argv[1:] == ["--check", "--pages-only"]
+record, page = (pathlib.Path(name).read_text() for name in ("results/check-proofs.json", "README.md"))
+sys.exit("the README is stale" if f"-->\\nIt holds {record}<!-- proofs:end -->" not in page else 0)
+"""
+    ESSAY = """import sys, pathlib
+assert sys.argv[1:] == ["--check"]
+record, page = (pathlib.Path(name).read_text() for name in ("results/check-proofs.json", "WRITEUP.md"))
+sys.exit("the essay is stale" if page != f"The essay. {record}" else 0)
+"""
+    README = ("# A page\n\n<!-- proofs:begin, generated -->\nIt holds {record}<!-- proofs:end -->\n"
+              "\nIts prose.\n")
+
+    def setUp(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT)).resolve()
+        self.addCleanup(shutil.rmtree, self.root)
+        scratch_git(self.root, "init", "-q")
+        scratch_git(self.root, "config", "gc.auto", "0")
+        scratch_git(self.root, "config", "maintenance.auto", "false")
+        at_root = 'import os, pathlib\nos.chdir(pathlib.Path(__file__).parents[1])\n'
+        scratch_write(self.root, "scripts/render_results.py", at_root + self.RESULTS)
+        scratch_write(self.root, "scripts/render_writeup.py", at_root + self.ESSAY)
+        scratch_write(self.root, "faults/one.patch", "a fault\n")
+        self.proven_at = self.record("nothing\n")
+        patch = unittest.mock.patch.object(prove, "REPO_ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        prove.head_blobs.cache_clear()
+        self.addCleanup(prove.head_blobs.cache_clear)
+
+    def record(self, text):
+        """A commit of the record and of both pages as they are made from it."""
+        scratch_write(self.root, "results/check-proofs.json", text)
+        scratch_write(self.root, "README.md", self.README.format(record=text))
+        scratch_write(self.root, "WRITEUP.md", f"The essay. {text}")
+        return self.commit()
+
+    def commit(self):
+        scratch_git(self.root, "add", "-A")
+        scratch_git(self.root, "commit", "-q", "-m", "a commit")
+        return scratch_git(self.root, "rev-parse", "HEAD")[:12]
+
+    def edit(self, name, old, new):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def why(self):
+        return prove.changed_beside_the_record(self.proven_at)
+
+    def test_the_record_and_what_the_pages_make_of_it_may_change(self):
+        self.assertEqual(self.why(), "")
+        self.record("809 runs\n")
+        self.assertEqual(self.why(), "")
+        self.record("810 runs\n")
+        self.assertEqual(self.why(), "")
+
+    def test_a_hand_edit_of_a_page_is_a_change(self):
+        for name, old, new, said in (
+                ("README.md", "Its prose.", "It is the fastest.",
+                 "README.md, outside the paragraph made from the record"),
+                ("README.md", "It holds 809", "It holds 900", "makes another page"),
+                ("WRITEUP.md", "The essay.", "The essay. It is the fastest.", "makes another page")):
+            with self.subTest(name=name, new=new):
+                self.record("809 runs\n")
+                self.edit(name, old, new)
+                self.commit()
+                self.assertIn(said, self.why())
+
+    def test_any_other_file_is_a_change(self):
+        for name in ("faults/one.patch", "scripts/prove_checks.py", "docs/checks.md"):
+            with self.subTest(name=name):
+                self.proven_at = self.record(f"before {name}\n")
+                scratch_write(self.root, name, "another\n")
+                self.record("809 runs\n")
+                self.assertEqual(self.why(), f"changed since: {name}")
+
+    def test_what_cannot_be_compared_is_no_stand(self):
+        self.record("809 runs\n")
+        for commit in (None, "", "HEAD", "--help", "0" * 12):
+            with self.subTest(commit=commit):
+                self.assertTrue(prove.changed_beside_the_record(commit))
+        self.edit("README.md", "Its prose.", "Not committed.")
+        self.assertIn("the work tree is not HEAD's", self.why())
+
+    def test_committing_the_record_leaves_a_page_faults_fingerprint(self):
+        def digest():
+            prove.head_blobs.cache_clear()
+            return prove.head_blobs()["README.md"]
+        before = digest()
+        self.record("809 runs\n")
+        self.assertEqual(digest(), before)
+        self.edit("README.md", "Its prose.", "Other prose.")
+        self.commit()
+        self.assertNotEqual(digest(), before)
 
 
 @unittest.skipIf(EXPORTED, "an exported tree has no HEAD to read the key's paths from")
@@ -543,6 +953,12 @@ class ReadOnlyOptions(unittest.TestCase):
         self.assertIn(f"control-comment-only: already UNDETECTED at content key {key[7:19]}, "
                       f"source commit {commit}", done.stdout)
         self.assertIn("2 of 2 faults as expected", done.stdout)
+        # Each entry of a record elsewhere, which --record names, is kept alike.
+        record = self.root / "build" / "shard.json"
+        shutil.copy(self.root / "results" / "check-proofs.json", record)
+        scratch_git(self.root, "checkout", "-q", "results/check-proofs.json")
+        done = self.run_prover("--only", ",".join(kept), "--record", str(record))
+        self.assertIn("2 of 2 faults as expected", done.stdout, done.stderr)
 
     def test_they_need_no_clean_tree_and_prove_nothing(self):
         scratch_write(self.root, "src/a.cpp", "changed and not committed\n")

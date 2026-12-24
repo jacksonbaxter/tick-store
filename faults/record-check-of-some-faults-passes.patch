@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..f488511 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -354,7 +354,7 @@ def prove_last(record):
+ def check_committed():
+     """Whether the committed record is the whole proof at HEAD, each entry judged again, and is
+     what they make, word for word."""
+-    document = judged([prove_checks.OUTPUT], complete=True)
++    document = judged([prove_checks.OUTPUT])
+     if document is None:
+         return 1
+     if document != json.loads(prove_checks.OUTPUT.read_text(encoding="utf-8")):

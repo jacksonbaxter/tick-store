@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..93ef343 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -106,7 +106,7 @@ def part_of(fault):
+     edited = prove_checks.patched_paths(patch.read_text(encoding="utf-8")) if patch else set()
+     if edited & ARM64_SOURCES:
+         return "macos"
+-    return "scripts" if fault.check == prove_checks.NARROWED_STEP else "linux"
++    return "linux"
+ 
+ 
+ def seconds_of(fault):

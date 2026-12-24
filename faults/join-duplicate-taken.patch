@@ -1,0 +1,14 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..213c577 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -284,9 +284,6 @@ def join(records, chosen, key, fingerprints):
+             if fault is None:
+                 problems.append(f"{name}: {entry.get('fault_id')!r} is not a fault asked for")
+                 continue
+-            if fault.id in entries:
+-                problems.append(f"{name}: {fault.id} is in more than one place")
+-                continue
+             entries[fault.id] = entry
+             problems += [f"{name}: {fault.id}: {problem}" for problem in
+                          entry_problems(entry, fault, fingerprints[fault.id], clean_places,
