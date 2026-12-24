@@ -509,6 +509,21 @@ class CleanLog(unittest.TestCase):
                 and re.fullmatch(r"\w+\.\w+(/\w+)?", fault.expected_string)]
         self.assertEqual(bare, [])
 
+    def test_a_fault_of_a_test_that_takes_a_value_fits_what_either_ctest_prints(self):
+        # One ctest names it Suite.Test/value, another adds "  # GetParam() = 7". On Linux the
+        # first form alone found no test, or not its failure.
+        with_value = [fault for fault in prove.FAULTS if fault.check in prove.CTEST_STEPS
+                      and re.search(r"\w\.\w+/\w+", fault.expected_string)]
+        self.assertEqual(len(with_value), 9)
+        for fault in with_value:
+            with self.subTest(fault=fault.id):
+                named = re.fullmatch(r"\[  FAILED  \] (\w+/\w+\.\w+/\w+), where GetParam\(\) = ",
+                                     fault.expected_string)
+                self.assertTrue(named, fault.expected_string)
+                regex = fault.arguments[fault.arguments.index("--test-regex") + 1]
+                for name in (named[1], f"{named[1]}  # GetParam() = 7"):
+                    self.assertRegex(name, regex)
+
     def test_tests_run_at_once_only_where_asked_and_only_in_ctest_steps(self):
         for check, jobs, level in (("dev-test", 4, "4"), ("dev-test", 1, None),
                                    ("py-scripts", 4, None)):

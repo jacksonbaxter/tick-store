@@ -63,11 +63,11 @@ SHARD_SECONDS = 5400
 # GitHub runs at most 20 jobs of an account at once, 5 of them on macOS.
 MOST_SHARDS = {"linux": 12, "scripts": 6, "macos": 2}
 
-# Rough seconds of one run of a whole step on a hosted Linux runner, from the CI run 48210919574
-# and this workflow's pilots, 51444224085 and 51448021059. They only balance the shards: no
+# Rough seconds of one run of a whole step on a hosted Linux runner, from this workflow's
+# pilots, 51487984942 the last. They only balance the shards: no
 # verdict or claim reads them.
-STEP_SECONDS = {"dev-test": 3000, "asan-test": 1500, "tsan-test": 600, "coverage": 500,
-                "py-scripts": 290, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
+STEP_SECONDS = {"dev-test": 4000, "asan-test": 1200, "tsan-test": 650, "coverage": 500,
+                "py-scripts": 240, "py-compare": 10, "acceptance": 60, "clang-tidy": 30}
 FUZZ_RUN_SECONDS = 50
 FILTERED_TEST_SECONDS = 30
 # One run of a test file a fault is narrowed to: the slow ones, and any other.

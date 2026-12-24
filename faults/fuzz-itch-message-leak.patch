@@ -1,13 +1,16 @@
 diff --git a/src/itch/codec.cpp b/src/itch/codec.cpp
+index 02a6fcb..2b2bdc2 100644
 --- a/src/itch/codec.cpp
 +++ b/src/itch/codec.cpp
-@@ -38,6 +38,9 @@
+@@ -38,6 +38,11 @@ using detail::kAllFields;
  }
  
  [[gnu::cold, gnu::noinline]] DecodeError unknown_type(std::byte type) noexcept {
-+    // A copy of the type byte kept for the error text, and never freed.
-+    auto* volatile copy = new std::byte{type};
-+    static_cast<void>(copy);
++    // A copy of a type byte of 0 kept for the error text, and never freed.
++    if (type == std::byte{0}) {
++        auto* volatile copy = new std::byte{type};
++        static_cast<void>(copy);
++    }
      return {.kind = DecodeErrorKind::unknown_type,
              .field = "message_type",
              .offset = 0,

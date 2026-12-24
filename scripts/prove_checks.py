@@ -107,6 +107,12 @@ EXIT_SEED_GENERATOR = 134
 # render_results.py when a results file it reads fails its validator.
 EXIT_RENDER_REFUSED = 2
 
+# How gtest names a failed test that takes a value. ctest's own names for such tests differ: one
+# release ends them at the name, another adds the value, so they are looked for up to a space or
+# the end, and their failure in gtest's words.
+GTEST_FAILED = "[  FAILED  ] "
+WITH_VALUE = ", where GetParam() = "
+
 TIDY_ONE_FILE = ("--tidy-files", "src/itch/frame.cpp")
 STORE_CORRUPT = ("--test-regex", "ItchStoreCorrupt")
 QUERY_CORRUPT = ("--test-regex", "ItchQueryCorrupt")
@@ -721,8 +727,10 @@ FAULTS = (
           "time it refuses trailing bytes", EXIT_CTEST,
           "ERROR: LeakSanitizer: detected memory leaks",
           arguments=("--test-regex", "ItchTruncation")),
-    Fault("fuzz-itch-message-leak", "fuzz-itch-message", "the decoder leaks a copy of each "
-          "unknown type byte it refuses", EXIT_LIBFUZZER,
+    # The seed generator decodes unknown types of its own, and on Linux LeakSanitizer watches it too,
+    # so a leak on every unknown type stops the build and the fuzzer never runs. No seed is of type 0.
+    Fault("fuzz-itch-message-leak", "fuzz-itch-message", "the decoder leaks a copy of the type "
+          "byte of each message of type 0 it refuses", EXIT_LIBFUZZER,
           "ERROR: LeakSanitizer: detected memory leaks", arguments=FUZZ_ARGUMENTS),
     Fault("tsan-queue-race", "tsan-test", "the bounded queue pushes after releasing its lock",
           EXIT_CTEST, "ThreadSanitizer: data race"),
@@ -787,7 +795,9 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     Fault("pfor-encoder-value-past-budget", "dev-test", "the PFOR encoder changes value 100,000 "
           "of a delta-of-delta, scaled block, past the fuzz target's cross-check budget",
-          EXIT_CTEST, "BoundSeeds.PassTheWholeCheck/pfor (Failed)",
+          EXIT_CTEST,
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.PassTheWholeCheck/"
+          f"pfor{WITH_VALUE}",
           arguments=("--test-regex", "BoundSeeds")),
     Fault("rle-run-count-check-past-budget", "fuzz-run-length", "the run-length decoder stops "
           "refusing a run value equal to the one before, which the named seed holds at run "
@@ -802,8 +812,11 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     Fault("neon-unpack-past-max-len", "dev-test", "the NEON vector unpack changes a value once "
           "a block's full vectors pass 131,072 packed bytes, more than any -max_len holds",
-          EXIT_CTEST, "OracleGrid.PassTheWholeCheck/ranked_pfor_none_scaled_1048576 (Failed)",
-          arguments=("--test-regex", "OracleGrid.PassTheWholeCheck/ranked_pfor_none_scaled_1048576$")),
+          EXIT_CTEST,
+          f"{GTEST_FAILED}Grid/OracleGrid.PassTheWholeCheck/"
+          f"ranked_pfor_none_scaled_1048576{WITH_VALUE}",
+          arguments=("--test-regex", "OracleGrid.PassTheWholeCheck"
+                     "/ranked_pfor_none_scaled_1048576( |$)")),
     # Past the cap the chosen kernel set decodes a block from an exact copy of its bytes, so a
     # read past the block is seen where the input's next bytes would hide it; and a refused
     # block there must leave the output alone.
@@ -841,8 +854,10 @@ FAULTS = (
     Fault("codec-cap-counts-values-before-once", "dev-test", "the measure the codec oracle's "
           "cap and the unit test's tiers share counts the values before a block once, so the "
           "run-length named seed's small block falls within the cap", EXIT_CTEST,
-          "BoundSeeds.PassTheWholeCheck/run_length_small_blocks (Failed)",
-          arguments=("--test-regex", "BoundSeeds.PassTheWholeCheck/run_length_small_blocks$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.PassTheWholeCheck/"
+          f"run_length_small_blocks{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.PassTheWholeCheck"
+                     "/run_length_small_blocks( |$)")),
     # Past the budget the re-encodes take a prefix of each of the next few blocks, and stop.
     Fault("codec-prefix-past-budget-dropped", "dev-test", "the codec oracle's re-encodes take "
           "no prefix of the blocks past the budget", EXIT_CTEST,
@@ -860,28 +875,40 @@ FAULTS = (
           arguments=("--test-regex", "FuzzOracles.TheCountTableHoldsTheConstants$")),
     Fault("codec-compare-past-its-limit", "dev-test", "the codec oracle compares one maximal "
           "block past its compare limit", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/pfor (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/pfor$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"pfor{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/pfor( |$)")),
     Fault("store-cap-at-the-compare-limit", "dev-test", "the store oracle takes the whole check "
           "up to its compare limit", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_store_compared (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_store_compared$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_store_compared{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_store_compared( |$)")),
     Fault("query-repeat-ask-every-request", "dev-test", "the query oracle's repeat ask takes "
           "every request past the budget", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_query (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_query$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_query{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_query( |$)")),
     Fault("codec-count-the-cut-as-decoded", "dev-test", "the codec oracle's count takes a cut "
           "block at the values its header states, which the decoder never decodes", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/run_length (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/run_length$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"run_length{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/run_length( |$)")),
     Fault("codec-block-examined-twice", "dev-test", "the codec oracle decodes every block in a "
           "first pass before part 1 examines it", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/pfor_most_blocks (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/pfor_most_blocks$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"pfor_most_blocks{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/pfor_most_blocks( |$)")),
     Fault("store-each-segment-read-twice", "dev-test", "the store oracle reads each segment on "
           "its own twice", EXIT_CTEST,
-          "BoundSeeds.CountWhatTheTableGivesThem/itch_store_most_segments (Failed)",
-          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem/itch_store_most_segments$")),
+          f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+          f"itch_store_most_segments{WITH_VALUE}",
+          arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+                     "/itch_store_most_segments( |$)")),
     Fault("fuzz-dictionary-repeated-entry", "fuzz-dictionary", "the dictionary decoder stops "
           "refusing a ranked dictionary that holds one value twice", EXIT_LIBFUZZER,
           "check_dict_column:", arguments=FUZZ_ARGUMENTS),
@@ -911,12 +938,14 @@ FAULTS = (
           arguments=FUZZ_ARGUMENTS),
     # The seed generator takes real store files apart and rebuilds them, so a parser that
     # misreads every valid file stops fuzz-build before any fuzzing, as it does here: the
-    # rebuilt metadata names a codec that does not exist. The fault after it is one only a
-    # corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught exception
-    # its own way, so the text expected is the exception's own; the exit code shows the abort.
+    # parser refuses the file, and the generator throws what it says. The fault after it is one
+    # only a corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught
+    # exception its own way, so the text expected is the exception's own; the exit code shows the
+    # abort. A parser that opened the file and misread its parts would not do: the generator reads
+    # them unchecked, and what it then does differs between the C++ libraries.
     Fault("fuzz-container-metadata-start", "fuzz-build", "the container parser starts the "
-          "footer's metadata area one byte past the section entries", EXIT_SEED_GENERATOR,
-          "invalid argument: codec id"),
+          "footer's metadata area one byte past the section entries, so finds it a byte short and "
+          "refuses every valid file", EXIT_SEED_GENERATOR, "bad footer: metadata size"),
     Fault("fuzz-container-block-reserved", "fuzz-container", "the container parser stops "
           "refusing a block entry whose reserved field is not zero, so a file the writer cannot "
           "make is accepted", EXIT_LIBFUZZER, "check_container:", arguments=FUZZ_ARGUMENTS),
@@ -3843,6 +3872,12 @@ FAULTS = (
           "their step's tests",
           CHECK_FAILED,
           "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
+    Fault("prover-value-test-found-by-one-ctest", "py-scripts",
+          "a fault looks for its test by a name that ctest prints on macOS alone, so the step "
+          "finds no test on Linux",
+          CHECK_FAILED,
+          "FAIL: test_a_fault_of_a_test_that_takes_a_value_fits_what_either_ctest_prints "
+          "(__main__.CleanLog"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )

@@ -9292,7 +9292,7 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
   stopped on an error of its own, not on its assertion. I corrected the test, and the second run
   on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree. Two
-  reviews added 21 more, for 51 in all. For each of the 21, and each older one whose patch was
+  reviews and a trial added 22 more, for 52 in all. For each of the 22, and each older one whose patch was
   remade, I ran the test it names alone on macOS: it passes clean and fails on the fault. That is
   not the prover's verdict, which the full proof gives.
 - **What the first review found.** 36 `dev-test` faults expected a bare test name, which ctest prints

@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 826a9ad..6318c8d 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -896,7 +896,7 @@ FAULTS = (
+           f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
+           f"run_length{WITH_VALUE}",
+           arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"
+-                     "/run_length( |$)")),
++                     "/run_length$")),
+     Fault("codec-block-examined-twice", "dev-test", "the codec oracle decodes every block in a "
+           "first pass before part 1 examines it", EXIT_CTEST,
+           f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
