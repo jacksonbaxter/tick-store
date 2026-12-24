@@ -339,7 +339,7 @@ machine has a null `ci_run`, and the statement and the README's paragraph count 
 joiner takes them as it takes any other, only at this tree's content key and commit and with the
 faults' fingerprints as they are now. `ci_run` is the prover's own report of what its environment
 said, which it believes only where `GITHUB_ACTIONS` is `true`: nothing checks with GitHub that the
-run was made, and a person can set both. The run's page is where to check.
+run was made, and a person can set both. "Which commit a run proved", below, says how to check.
 
 **Narrowed faults did not run the whole step.** A fault of `py-scripts` whose expected string
 names one test, as most do, runs only the test file that holds the test, once clean and once
@@ -353,9 +353,11 @@ anything, shows only that the files pass together on the clean tree. A fault who
 one test runs the whole step.
 
 Other steps' faults run the whole step too, but for those whose own arguments narrow it: to the
-tests `--test-regex` picks, or the source files `--tidy-files` names. Their clean run and their
-faulted one are both of that part alone, and nothing in the record shows their whole step passing.
-The fuzz faults run each target for 45 s from its seeds, longer than `check.sh`'s own 20 s.
+tests `--test-regex` picks, or the source files `--tidy-files` names. Their clean run is of that
+part alone, and nothing in the record shows their whole step passing. So is their faulted run, but
+in two, `tidy-file-in-no-build` and `check-sh-no-tests`, where asking for something else is part of
+the fault: their `fault_arguments` say for what. The fuzz faults run each target for 45 s from its
+seeds, longer than `check.sh`'s own 20 s.
 
 Each entry of the record says what it ran: `narrowed_to` is the file or null, `arguments` is what
 `check.sh` was given for both runs, `fault_arguments` what the faulted run alone was given besides,
@@ -389,8 +391,11 @@ run id nor null, an entry not narrowed as its fault is or that says otherwise of
 narrowed one with no clean run of the whole step from its own shard and commit; then it writes
 nothing. The commit has to match because the whole step reads the faults, the prover and the pages,
 which the content key leaves out: entries that agree with one another at an older commit say nothing
-of HEAD's own steps. Once the last fault is in, the rest may be of an earlier commit, if only
-`README.md`, `WRITEUP.md` and the record have changed since.
+of HEAD's own steps. One difference is let through, because committing the record makes it: the
+record itself, and the text the two pages make from it. That text is compared by making it again
+from the committed record, not by the files' names, so a hand edit of either page is refused, as is
+any other file's change. For the same reason a fault that edits `README.md` has in its fingerprint
+the page without the proofs paragraph.
 
 `ties-measured-code-changed` is the one fault a joined record may lack, and the
 record names it in `left_for_last`: its step, `check-ties`, passes only on a tree whose committed
@@ -412,11 +417,38 @@ python3 -I scripts/proof_shards.py join build/arm64/check-proofs.json \
     build/linux/check-proofs.json build/scripts/check-proofs.json --output results/check-proofs.json
 python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
 git add README.md WRITEUP.md results/check-proofs.json && git commit
-python3 -I scripts/prove_checks.py --only ties-measured-code-changed
+
+python3 -I scripts/proof_shards.py last   # proves the last fault, and joins it with the rest
+python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
+git add README.md WRITEUP.md results/check-proofs.json && git commit
+
+python3 -I scripts/proof_shards.py check  # the committed record is the whole proof at HEAD
 ```
 
-The last command adds its entry to the record, and the pages are rendered and committed once more.
-None of the files committed is in the content key, so the record stays that of the tree.
+`last` proves its fault in a record of its own and joins that with the committed one, so every
+other entry is judged again, as by any join; `prove_checks.py --only` refuses to add it. `check`
+judges the committed record the same way, needs every listed fault, and requires the record to be
+what its entries make, word for word. None of the files committed is in the content key, so the
+record stays that of the tree. `check` is of the commit that ends the proof: a later change of any
+other file, prose too, makes it refuse, and `check-ties` is what holds the record to the code then.
+
+**Which commit a run proved.** GitHub starts `proof.yml` by hand only once the file is on the
+default branch. Until then a run is started by pushing a tag, `proof-<part>-<commit>`, on a commit
+that no branch holds: the proven commit with one file added, `.github/workflows/proof-by-tag.yml`.
+That file is `proof.yml` with these changes and no other: it starts on that tag's push; the two
+inputs are constants, no fault ids and the part; its concurrency group and its artifact are named by
+the part; and its three checkouts have a `ref`, the proven commit's full id. So the run that an
+entry's `ci_run` leads to, `https://github.com/jacksonbaxter/tick-store/actions/runs/<ci_run>`, is
+listed under the tag's commit and not under the entry's `commit`. To check what it proved:
+
+- the run's title names the proven commit and the part, and the run's page the tag's commit;
+- `git diff <proven commit> <tag>` shows the one file added, and
+  `git diff <tag>:.github/workflows/proof.yml <tag>:.github/workflows/proof-by-tag.yml` its changes;
+- each job's log shows the commit it checked out.
+
+The tag needs no branch and stays when the branches are deleted. The logs do not: GitHub keeps a
+public repository's logs and artifacts for 90 days at most. After that the record, the tag and this
+text are what there is, and the way to check an entry is to run its fault again.
 
 `scripts/check.sh` before its first step, each script test that runs git, before it does,
 `prove_checks.py` before it clones anything, and `check_ties.py`, `check_hygiene.py`,

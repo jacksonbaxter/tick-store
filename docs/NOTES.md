@@ -9292,7 +9292,7 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
   stopped on an error of its own, not on its assertion. I corrected the test, and the second run
   on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree. Two
-  reviews and a trial added 22 more, for 52 in all. For each of the 22, and each older one whose patch was
+  reviews and a trial added 34 more, for 64 in all. For each of the 34, and each older one whose patch was
   remade, I ran the test it names alone on macOS: it passes clean and fails on the fault. That is
   not the prover's verdict, which the full proof gives.
 - **What the first review found.** 36 `dev-test` faults expected a bare test name, which ctest prints
@@ -9308,6 +9308,12 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   compares the commit. The statement counted the runs narrowed to a test file and left out 51 that
   ran only some tests or source files; each entry now says what it ran, and the count comes from
   that.
+- **What the third review found.** The step that proves the last fault kept every other entry
+  unjudged, so a fault changed after the join stayed PROVEN. The join let an older commit through by
+  the names of the files that changed, which took a claim typed into the essay, and refused a
+  re-rendered README, on which 14 faults' fingerprints rested. One rule now serves both, and a last
+  command judges the committed record whole; docs/checks.md has it. `fuzz-container-metadata-start`
+  showed less than its name said, and is now `fuzz-build-seed-generator-aborts`.
 - **What a trial on Linux found.** Run 51490303311 tried the 167 Linux faults outside `py-scripts`,
   but for the one left for last, and 27 of `py-scripts`. Ten were not proven, none of them falsely.
   ctest there adds a value to the names of tests that take one, so eight `BoundSeeds` faults found
