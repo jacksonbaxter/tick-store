@@ -4603,8 +4603,9 @@ def render_proofs(path, prover=None):
     narrowed = sum(1 for entry in entries if entry.get("narrowed_to"))
     if narrowed:
         text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
-                 "names the fault, clean and then faulted, not the whole `py-scripts` step, which "
-                 "ran whole on the clean tree once in each job that did so.")
+                 "holds the test the fault names, clean and then faulted, not the whole "
+                 "`py-scripts` step, which ran whole on the clean tree once in each job that did "
+                 "so.")
     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
     if local:
         text += (f" {counted_with(local, 'run')} of these "

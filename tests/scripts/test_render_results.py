@@ -3713,9 +3713,9 @@ class ProofsBlockTest(Scratch):
         self.assertEqual(self.render().returncode, 0)
         self.assertIn("made at source commit `0123456`, 3 on Linux x86_64 and 1 on Darwin arm64: ",
                       self.paragraph())
-        self.assertIn("1 fault of these ran only the one test file that names the fault, clean "
-                      "and then faulted, not the whole `py-scripts` step, which ran whole on the "
-                      "clean tree once in each job that did so.", self.paragraph())
+        self.assertIn("1 fault of these ran only the one test file that holds the test the "
+                      "fault names, clean and then faulted, not the whole `py-scripts` step, which "
+                      "ran whole on the clean tree once in each job that did so.", self.paragraph())
 
     def test_runs_made_outside_ci_are_said_to_be_so(self):
         document = proofs_document(["PROVEN", "PROVEN"])
