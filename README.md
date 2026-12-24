@@ -243,6 +243,7 @@ A check that cannot fail proves nothing, so `scripts/prove_checks.py` shows each
 an injected fault.
 
 ```sh
+scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp  # once, to fetch every source
 python3 -I scripts/prove_checks.py            # resumes, skipping what is already proven
 python3 -I scripts/prove_checks.py --force    # redoes every fault
 python3 -I scripts/prove_checks.py --only ubsan-shift-64 --record build/one.json  # one fault
@@ -254,7 +255,8 @@ it. The step must pass on the clean clone, then fail with the expected exit code
 expected string in its own log, so a build error cannot pass for a detection. The clone keeps
 one incremental build per preset. An undetected fault is a bug in the check. Each run is
 recorded in `results/check-proofs.json`, and the paragraph below counts what that file and the
-script's list hold.
+script's list hold. A run of one fault takes a record of its own, `--record`, since the committed
+one takes no single run once a later commit has changed another file.
 
 `.github/workflows/proof.yml`, started by hand, runs the proof in parallel jobs and joins their
 records. There, a fault of `py-scripts` that names one test runs only that test's file, clean and
