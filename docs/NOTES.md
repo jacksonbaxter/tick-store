@@ -9283,8 +9283,8 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
 - **A third run, refused.** Run 51455605710, on the tree with `jb-fast-check`'s later commits, did
   not pass: the whole step failed clean on Linux, in
   `test_a_skipped_acceptance_test_fails_the_step`, so the shard narrowed nothing. GNU grep will
-  not read the file its output goes to, so `check.sh`'s acceptance step misses a skipped test
-  there. It passes on macOS. The full proof waits for that to be put right.
+  not read the file its output goes to, so `check.sh`'s acceptance step missed a skipped test
+  there. It passed on macOS. `af99a07` put that right, and this branch has it.
 - **Shown failing.** The new checks have 30 faults: the split and the join (`shards-*`, `join-*`),
   the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
   `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on

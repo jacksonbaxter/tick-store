@@ -333,8 +333,10 @@ the rest are Linux shards. The proof does not depend on GitHub's macOS runners, 
 not to be had: by default the workflow runs the Linux shards alone, and `macos-01` is a run of its
 own, started again by itself if it must be, or runs on a local Mac. An entry made on a local
 machine has a null `ci_run`, and the statement and the README's paragraph count such entries. The
-joiner takes them as it takes any other, only at this tree's content key and with the faults'
-fingerprints as they are now.
+joiner takes them as it takes any other, only at this tree's content key and commit and with the
+faults' fingerprints as they are now. `ci_run` is the prover's own report of what its environment
+said, which it believes only where `GITHUB_ACTIONS` is `true`: nothing checks with GitHub that the
+run was made, and a person can set both. The run's page is where to check.
 
 **Narrowed faults did not run the whole step.** A fault of `py-scripts` whose expected string
 names one test, as most do, runs only the test file that holds the test, once clean and once
@@ -348,16 +350,34 @@ anything, shows only that the files pass together on the clean tree. A fault who
 one test runs the whole step, as does every fault of another step.
 
 Each entry of the record says which it was, in `narrowed_to`: the file, or null for the whole
-step. It also names its own platform, compiler, GitHub Actions run, null for one made outside CI,
-and shard. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
+step. It also names its own commit, platform, compiler, GitHub Actions run, null for one made outside
+CI, and shard. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
 narrowed entries. Each fault keeps a clean run of its own: one shared by a shard's faults would
 show less, since a test that fails now and then, or a machine that changes during the job, is
 seen by a run beside each fault and not by one at the start.
 
+**A string the clean run printed proves nothing.** ctest names the tests that pass as well as
+those that fail, so a fault that expects a bare test name could be PROVEN by another test's
+failure. A fault that names a ctest test therefore expects `<name> (Failed)`, and in every step the
+prover looks for the expected string in the clean run's log first. If it is there the fault is not
+proven, whatever it breaks, and the entry's `in_clean_log` says which it was.
+
+**ctest runs four tests at once in a shard.** `check.sh` alone runs them one at a time, and two
+whole runs of `dev-test` in one job would then come too near GitHub's six hours. The build, the
+tests and what each must print are the same, each test is a process of its own either way, and the
+clean run and the faulted one are made alike. A test that passes only when it runs alone would fail
+the clean run, which proves nothing rather than too much. The entry's `test_jobs` and the statement
+say so. Two other ways to save the time were left out because each shows less: an optimised build
+is not the build the step checks, whose assertions and undefined behaviour differ, and a clean run
+in another job is on another machine than the fault it stands beside.
+
 The joiner judges each entry again from its fields. It refuses records of different content keys,
-an entry whose fingerprint is not the fault's now, a fault that is unproven, in two places or
-missing, and a narrowed entry with no clean run of the whole step from its own shard; then it
-writes nothing. `ties-measured-code-changed` is the one fault a joined record may lack, and the
+entries of different commits, an entry whose fingerprint, description, check or expected result is
+not the fault's now, a fault that is unproven, in two places or missing, an entry made in another
+shard or on another platform than the split gives its fault, a `ci_run` that is neither a run id
+nor null, an entry not narrowed as its fault is, and a narrowed one with no clean run of the whole
+step from its own shard and commit; then it writes nothing. The commit has to match because the
+whole step reads the faults, the prover and the pages, which the content key leaves out. `ties-measured-code-changed` is the one fault a joined record may lack, and the
 record names it in `left_for_last`: its step, `check-ties`, passes only on a tree whose committed
 record is of the tree's key. So the full proof takes these steps:
 
