@@ -167,6 +167,21 @@ returned once and never retried, the writer is failed, and before the rename the
 was ([M3](../BENCHMARKS.md#code-quality-bar)). The system calls go through one seam, `FileOps`, so the tests record them and inject a
 failure or a crash at each.
 
+**Two known defects: nothing guards the paths.** Neither is fixed yet, because a change to the
+writer would untie the measured results from the code; [docs/TASKS.md](TASKS.md) has both as the
+first fixes when `src/` next changes.
+
+- **Two writers for one path at once can publish a corrupt file, and one of them reports success.**
+  Both open the same `<path>.partial`, which each cuts to nothing as it opens it, and nothing locks
+  it. They write over each other, the first to finish renames the mixed file to `path` and exits 0,
+  and the other goes on writing to the published file until its own rename fails. With two ingests of
+  different days started together, the published store failed its checksums in 12 tries of 12. So one
+  writer per path at a time is the caller's to ensure. A reader refuses such a file, unless it was
+  asked to skip checksums.
+- **A writer does not notice that its output is its own input.** `tick_roundtrip ingest X X`
+  replaces the source with the store, and with a source named `<store>.partial` the writer cuts the
+  source as it opens it. Both exited 0 on macOS, and the source file was gone.
+
 What the tests show and what they cannot. The call-sequence tests (`ContainerCommit` in
 `container_writer_test.cpp`, `SyncFile` and `SyncDirectory` in `durability_test.cpp`) show each
 mode makes its flushes, on the right kind of descriptor, in the order above. The crash tests
@@ -191,11 +206,15 @@ tried would turn a lost page into wrong answers. ClickHouse and QuestDB reached 
 "SIGBUS handling: prevention at each read site").
 The process dies, and the cause is prevented instead:
 
-- A file is published whole by rename and never written, truncated or extended after. A writer that
-  replaces a file makes a new inode, and a reader's mapping keeps the old one alive until it unmaps.
-- The store never truncates a file a reader may hold. A partial file is never opened by a reader.
-- So only something outside the store, cutting a published file in place, can raise the signal. That
-  is outside the contract, like overwriting the file.
+- With one writer for a path, a file is published whole by rename and never written, truncated or
+  extended after. A writer that replaces a file makes a new inode, and a reader's mapping keeps the
+  old one alive until it unmaps. With two writers at once, the slower one still writes to, and can
+  extend, the file the other has published (above).
+- With one writer for a path, the store truncates no file a reader may hold: a writer truncates only
+  `<path>.partial`, which no reader opens. The exception is an ingest whose source has that name,
+  whose own mapping is then cut (above).
+- So, those two uses apart, only something outside the store, cutting a published file in place, can
+  raise the signal. That is outside the contract, like overwriting the file.
 
 `munmap` gets the length that was mapped, never one read from the file, and a failure aborts, since a
 destructor has nowhere to report it ([M9](../BENCHMARKS.md#code-quality-bar)).
