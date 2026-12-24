@@ -37,6 +37,10 @@ are kept in segments of 2^22 by default, and a segment decodes from its own bloc
 figures come from an AMD Ryzen Embedded V1605B, each run pinned: a benchmark to cpu4, the
 comparison to cpu4 and cpu6. macOS figures come from an Apple M4 Max, unpinned.
 
+Queries have a limit the store does not: an order priced at $214,748.3648 or more, or for 2^31
+shares or more, is stored exactly, but is left out of its stock's rows and minute figures and
+counts as 0 in the share sum. Neither 12302019 nor 10302019 has one.
+
 - [RESULTS.md](RESULTS.md): every generated results table, every target with its verdict, the
   four-system comparison and the decode benchmarks.
 - `BENCHMARKS.md`: the targets, and the published figure each one comes from.
