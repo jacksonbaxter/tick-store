@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 404e0de..63bcce0 100644
+index 987f6a7..382b8ff 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -56,7 +56,7 @@ RECORD_FILES = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
+@@ -60,7 +60,7 @@ PLATFORMS = {"linux": "Linux x86_64", "scripts": "Linux x86_64", "macos": "Darwi
  # Tests ctest runs at once in a shard. Each is a process of its own, as when it runs alone.
  TEST_JOBS = 4
  # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.

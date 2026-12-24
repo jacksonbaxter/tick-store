@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..ad4de34 100644
+index 055348f..1e4c307 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4263,9 +4263,6 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
+@@ -4425,9 +4425,6 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
          return entry
      # ctest names the tests that pass too, so a string there can be no sign of the fault.
      entry["in_clean_log"] = bool(fault.expected_string) and fault.expected_string in baseline.log

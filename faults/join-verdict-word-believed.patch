@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 404e0de..67ad106 100644
+index 987f6a7..3557f4f 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -227,10 +227,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
+@@ -231,10 +231,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
              problems.append(f"its {field} is {entry.get(field)!r}, not the fault's {value!r}")
      matched = fault.expected_string or None
      if (entry.get("control", False) is not fault.control or not prove_checks.is_proven(entry)

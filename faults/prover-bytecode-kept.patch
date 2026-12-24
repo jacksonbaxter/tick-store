@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..b0ed447 100644
+index 055348f..bd99899 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4117,7 +4117,6 @@ def read_summary(folder):
+@@ -4279,7 +4279,6 @@ def read_summary(folder):
  
  
  def run_check(fault, arguments, label, raw_folder, test_jobs=1):

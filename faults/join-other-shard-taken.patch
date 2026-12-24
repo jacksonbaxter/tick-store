@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 404e0de..5d18641 100644
+index 987f6a7..da573b7 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -205,7 +205,7 @@ def place_problems(entry, shard):
+@@ -209,7 +209,7 @@ def place_problems(entry, shard):
          problems.append(f"its ci_run is {run!r}, neither a run id nor null")
      if shard is not None:
          platform = PLATFORMS[shard.partition("-")[0]]

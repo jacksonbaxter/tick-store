@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..81abb93 100644
+index 055348f..ad31c19 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4314,7 +4314,7 @@ def made_here(compiler, shard):
+@@ -4476,7 +4476,7 @@ def made_here(compiler, shard):
  def record_of(key, commit, entries, clean_runs):
      """The record as it is written, its statement worded for what it holds."""
      ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]

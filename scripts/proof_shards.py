@@ -5,6 +5,8 @@
     python3 -I scripts/proof_shards.py run SHARD --record FILE [--only id,id] [--raw-logs DIR]
     python3 -I scripts/proof_shards.py join RECORD... --output FILE [--only id,id]
                                             [--part linux|scripts|macos]
+    python3 -I scripts/proof_shards.py last
+    python3 -I scripts/proof_shards.py check
 
 plan prints the shards as one line of JSON, the matrix of .github/workflows/proof.yml: each
 shard's name, its runner, and whether it needs the comparison's Python environment. The split is
@@ -24,13 +26,17 @@ judges each entry again from what it holds, and refuses, with every reason, exit
 written: a record of another schema or content key; an entry whose fingerprint or fields are not
 the listed fault's now, that is not proven, whose expected string its clean run's log held, or
 that does not say where it was made; an entry of another shard or platform than the split gives
-its fault; a fault proven twice, not at all, or not asked for; entries of another commit than HEAD;
-an entry narrowed otherwise than its fault is; and a narrowed one with no clean run of the whole
-step from its own shard and commit. What it cannot check is a record's own word: that the runs were
-made, and in the CI run they name. Faults of LEFT_FOR_LAST may be missing, and the record then
-names them; once one is there, the others may be of an earlier commit that differs from HEAD only
-in the files the record's commit writes. With --only or --part it joins those faults alone, and
-will not write that over the committed record; what it writes can be joined with the rest later.
+its fault; a fault proven twice, not at all, or not asked for; an entry narrowed otherwise than
+its fault is; a narrowed one with no clean run of the whole step from its own shard and commit;
+and entries of another commit than HEAD, unless nothing changed since but the record and the text
+the README and the essay make from it, compared by making that text again. What it cannot check is
+a record's own word: that the runs were made, and in the CI run they name. Faults of LEFT_FOR_LAST
+may be missing, and the record then names them. With --only or --part it joins those faults alone,
+and will not write that over the committed record; what it writes can be joined with the rest later.
+
+last, once the joined record and its pages are committed, proves the faults left for last and joins
+them with it. check judges the committed record as join does, needs every listed fault, and writes
+nothing: the end of the proof, once the last pages are committed.
 
 Standard library only.
 """
@@ -51,8 +57,6 @@ PROVER = Path(__file__).resolve().parent / "prove_checks.py"
 # and those only an arm64 build compiles.
 RUNNERS = {"linux": "ubuntu-24.04", "scripts": "ubuntu-24.04", "macos": "macos-15"}
 PLATFORMS = {"linux": "Linux x86_64", "scripts": "Linux x86_64", "macos": "Darwin arm64"}
-# What the commit of the joined record changes, and the last fault is proven after.
-RECORD_FILES = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
 # Tests ctest runs at once in a shard. Each is a process of its own, as when it runs alone.
 TEST_JOBS = 4
 # Sources only an arm64 build compiles. install_tools.sh has no tools for Linux on arm64.
@@ -256,37 +260,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
     return problems
 
 
-def head_commit():
-    return prove_checks.git_in(prove_checks.REPO_ROOT, "rev-parse", "HEAD")[:12]
-
-
-def changed_since(commit):
-    """The paths that differ between a commit and HEAD."""
-    return set(prove_checks.git_in(prove_checks.REPO_ROOT, "diff", "--no-renames", "--name-only",
-                                   commit, "HEAD", "--").splitlines())
-
-
-def commit_problems(commits, head, record_committed):
-    """Why entries of these commits are not of HEAD. The content key cannot tell: the faults, the
-    prover and the pages are outside it, and the whole step reads them."""
-    problems = []
-    for commit in sorted(commits - {head}):
-        if not record_committed:
-            problems.append(f"entries made at commit {commit}, and HEAD is {head}")
-            continue
-        try:
-            other = changed_since(commit) - RECORD_FILES
-        except RuntimeError as error:
-            problems.append(f"entries made at commit {commit}, which cannot be compared with HEAD: "
-                            f"{error}")
-            continue
-        if other:
-            problems.append(f"entries made at commit {commit}, and HEAD, {head}, differs from it "
-                            f"in more than the record's own files: {', '.join(sorted(other))}")
-    return problems
-
-
-def join(records, chosen, key, fingerprints, head):
+def join(records, chosen, key, fingerprints):
     """(entries by fault id, clean runs of the whole step, problems) of (name, document) pairs."""
     entries, clean_runs, problems = {}, [], []
     by_id = {fault.id: fault for fault in chosen}
@@ -319,9 +293,11 @@ def join(records, chosen, key, fingerprints, head):
                                         planned.get(fault.id))]
     missing = [fault.id for fault in chosen if fault.id not in entries]
     if missing:
-        problems.append(f"{len(missing)} faults have no entry: {', '.join(missing)}")
-    commits = {str(entry.get("commit")) for entry in entries.values()}
-    problems += commit_problems(commits, head, any(fault not in planned for fault in entries))
+        more = f" and {len(missing) - 20} more" if len(missing) > 20 else ""
+        problems.append(f"{len(missing)} faults have no entry: {', '.join(missing[:20])}{more}")
+    for commit in sorted({str(entry.get("commit")) for entry in entries.values()}):
+        if why := prove_checks.changed_beside_the_record(commit):
+            problems.append(f"entries made at commit {commit}, not HEAD's: {why}")
     return entries, clean_runs, problems
 
 
@@ -330,10 +306,9 @@ def run_prover(*arguments, **options):
                           text=True, **options)
 
 
-def join_files(paths, output, only, part=None):
-    if (only or part) and output.resolve() == prove_checks.OUTPUT.resolve():
-        raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
-                         f"written to {prove_checks.OUTPUT.name}")
+def judged(paths, only=None, part=None, complete=False):
+    """The one record of the entries in these files, or None with what is wrong with them said. A
+    fault left for last is asked for once a record holds it, or if the proof must be complete."""
     # As the prover, run as a program, prints them: loaded as a module it has others.
     printed = run_prover("--fingerprints", stdout=subprocess.PIPE)
     if printed.returncode != 0:
@@ -341,23 +316,53 @@ def join_files(paths, output, only, part=None):
     records = [(str(path), json.loads(path.read_text(encoding="utf-8"))) for path in paths]
     held = {entry.get("fault_id") for _, document in records if isinstance(document, dict)
             for entry in document.get("faults", [])}
-    # A fault left for last is asked for once a record holds it.
     chosen = chosen_faults(only, part) if only or part else [
         fault for fault in prove_checks.FAULTS
-        if fault.id not in prove_checks.LEFT_FOR_LAST or fault.id in held]
+        if complete or fault.id not in prove_checks.LEFT_FOR_LAST or fault.id in held]
     key = prove_checks.content_key()
-    entries, clean_runs, problems = join(records, chosen, key, json.loads(printed.stdout),
-                                         head_commit())
+    entries, clean_runs, problems = join(records, chosen, key, json.loads(printed.stdout))
     if problems:
         print("\n".join(f"proof_shards: {problem}" for problem in problems), file=sys.stderr)
-        print(f"proof_shards: {len(problems)} problems, so nothing is written", file=sys.stderr)
+        return None
+    return prove_checks.record_of(key, prove_checks.source_commit(), entries, clean_runs)
+
+
+def join_files(paths, output, only, part=None):
+    if (only or part) and output.resolve() == prove_checks.OUTPUT.resolve():
+        raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
+                         f"written to {prove_checks.OUTPUT.name}")
+    document = judged(paths, only, part)
+    if document is None:
+        print("proof_shards: so nothing is written", file=sys.stderr)
         return 1
-    document = prove_checks.record_of(key, prove_checks.source_commit(), entries, clean_runs)
     prove_checks.write_record(output, document)
-    left = document["left_for_last"]
+    entries, left = document["faults"], document["left_for_last"]
     print(f"proof_shards: {len(entries)} entries of {len(prove_checks.FAULTS)} listed, "
-          f"{sum(1 for entry in entries.values() if not entry['whole_step'])} of them on part of "
-          f"their step, not the whole" + (f"; left for last: {', '.join(left)}" if left else ""))
+          f"{sum(1 for entry in entries if not entry['whole_step'])} of them on part of their "
+          f"step, not the whole" + (f"; left for last: {', '.join(left)}" if left else ""))
+    return 0
+
+
+def prove_last(record):
+    """Proves the faults left for last at HEAD, which holds the joined record, in a record of
+    their own, and joins that with the committed one: so every other entry is judged again."""
+    record.unlink(missing_ok=True)
+    done = run_prover("--record", str(record), "--only", ",".join(prove_checks.LEFT_FOR_LAST))
+    return done.returncode or join_files([prove_checks.OUTPUT, record], prove_checks.OUTPUT, None)
+
+
+def check_committed():
+    """Whether the committed record is the whole proof at HEAD, each entry judged again, and is
+    what they make, word for word."""
+    document = judged([prove_checks.OUTPUT], complete=True)
+    if document is None:
+        return 1
+    if document != json.loads(prove_checks.OUTPUT.read_text(encoding="utf-8")):
+        print(f"proof_shards: {prove_checks.OUTPUT.name} is not what its entries make",
+              file=sys.stderr)
+        return 1
+    print(f"proof_shards: the record holds all {len(document['faults'])} listed, and each stands "
+          "at HEAD")
     return 0
 
 
@@ -373,6 +378,11 @@ def main(argv=None):
     joining = commands.add_parser("join", help="make one record of the shards' records")
     joining.add_argument("records", type=Path, nargs="+")
     joining.add_argument("--output", type=Path, required=True)
+    last = commands.add_parser("last", help="prove what is left for last, and add it")
+    last.add_argument("--record", type=Path,
+                      default=prove_checks.REPO_ROOT / "build" / "shard" / "last.json",
+                      help="where the last fault's own record goes")
+    commands.add_parser("check", help="judge the committed record as the whole proof at HEAD")
     for command in (plan, run, joining):
         command.add_argument("--only", help="comma-separated fault ids, in place of all")
     for command in (plan, joining):
@@ -381,6 +391,10 @@ def main(argv=None):
 
     if args.command == "join":
         return join_files(args.records, args.output, args.only, args.part)
+    if args.command == "last":
+        return prove_last(args.record)
+    if args.command == "check":
+        return check_committed()
     if args.command == "plan":
         shards = split(chosen_faults(args.only, args.part))
         if not shards:

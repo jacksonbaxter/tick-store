@@ -128,10 +128,20 @@ def record_of(*entries, **changes):
     return document
 
 
+def at_head(commit):
+    """prove_checks.changed_beside_the_record, whose own tests are test_prove_checks.py's."""
+    return "" if commit == CLEAN["commit"] else "changed since: faults/one.patch"
+
+
 class Join(unittest.TestCase):
+    def setUp(self):
+        patch = unittest.mock.patch.object(prove, "changed_beside_the_record", at_head)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def join(self, *documents):
         return shards.join([(f"{index}.json", document) for index, document in
-                            enumerate(documents)], FAULTS, KEY, FINGERPRINTS, CLEAN["commit"])
+                            enumerate(documents)], FAULTS, KEY, FINGERPRINTS)
 
     def whole_on_macos(self):
         return unittest.mock.patch.object(
@@ -202,7 +212,8 @@ class Join(unittest.TestCase):
         # The faults, the prover and the pages, which the whole step reads, are outside the key.
         other = dict(CLEAN, commit="ba9876543210")
         clean = [{"check": "py-scripts", "passed": True, **place} for place in (CLEAN, other)]
-        self.assert_refused("entries made at commit ba9876543210, and HEAD is 0123456789ab",
+        self.assert_refused("entries made at commit ba9876543210, not HEAD's: changed since: "
+                            "faults/one.patch",
                             record_of(
             entry_of(WHOLE), entry_of(NARROW, **other), entry_of(CONTROL),
             whole_step_clean=clean))
@@ -210,7 +221,8 @@ class Join(unittest.TestCase):
     def test_entries_all_of_another_commit_than_head_are_refused(self):
         # They agree with one another, and the content key is HEAD's.
         other = dict(CLEAN, commit="ba9876543210")
-        self.assert_refused("entries made at commit ba9876543210, and HEAD is 0123456789ab",
+        self.assert_refused("entries made at commit ba9876543210, not HEAD's: changed since: "
+                            "faults/one.patch",
                             record_of(*(entry_of(fault, **other) for fault in FAULTS),
                                       whole_step_clean=[{"check": "py-scripts", "passed": True,
                                                          **other}]))
@@ -297,17 +309,30 @@ class JoinFiles(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
         self.addCleanup(shutil.rmtree, self.root)
         self.output = self.root / "check-proofs.json"
-        self.head, self.changed = CLEAN["commit"], set()
-        printed = subprocess.CompletedProcess([], 0, json.dumps(FINGERPRINTS), "")
+        self.changed, self.last = {}, None
         for patch in (unittest.mock.patch.multiple(
                           prove, FAULTS=FAULTS, OUTPUT=self.output, LEFT_FOR_LAST=("whole",),
                           content_key=lambda: KEY, source_commit=lambda: "0123456789ab"),
-                      unittest.mock.patch.multiple(
-                          shards, run_prover=lambda *a, **k: printed,
-                          head_commit=lambda: self.head,
-                          changed_since=lambda commit: self.changed)):
+                      unittest.mock.patch.object(shards, "run_prover", self.run_prover),
+                      unittest.mock.patch.object(prove, "changed_beside_the_record",
+                                                 lambda commit: self.changed.get(commit, ""))):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def run_prover(self, *arguments, **options):
+        """The prover as a program: its fingerprints, or its proof of the last fault."""
+        if arguments == ("--fingerprints",):
+            return subprocess.CompletedProcess([], 0, json.dumps(FINGERPRINTS), "")
+        self.assertEqual((arguments[0], arguments[2:]), ("--record", ("--only", "whole")))
+        self.assertFalse(Path(arguments[1]).exists())
+        Path(arguments[1]).write_text(json.dumps(self.last), encoding="utf-8")
+        proven = all(entry["verdict"] == "PROVEN" for entry in self.last["faults"])
+        return subprocess.CompletedProcess([], 0 if proven else 1, "", "")
+
+    def said_by(self, function, *arguments):
+        self.said = io.StringIO()
+        with contextlib.redirect_stderr(self.said), contextlib.redirect_stdout(self.said):
+            return function(*arguments)
 
     def join(self, *documents, only=None, output=None, part=None):
         paths = []
@@ -328,20 +353,55 @@ class JoinFiles(unittest.TestCase):
         joined = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual(joined["left_for_last"], ["whole"])
         self.assertIn("1 of these 2 runs did not run the whole step", joined["statement"])
-        # At a later commit, which holds the joined record, and in no shard.
-        last = record_of(entry_of(WHOLE, ci_run="2", commit="ba9876543210", shard=None),
-                         whole_step_clean=[])
-        self.head = "ba9876543210"
-        for changed, said in (({"README.md", "faults/one.patch"}, "own files: faults/one.patch"),
-                              ({"scripts/prove_checks.py"}, "own files: scripts/prove_checks.py")):
-            self.changed = changed
-            self.assertEqual(self.join(copy.deepcopy(joined), last), 1)
-            self.assertIn(said, self.said.getvalue())
-        self.changed = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
-        self.assertEqual(self.join(copy.deepcopy(joined), last), 0, self.said.getvalue())
+        # Proven at a later commit, which holds the joined record, and in no shard.
+        self.last = record_of(entry_of(WHOLE, ci_run="2", commit="ba9876543210", shard=None),
+                              whole_step_clean=[])
+        before = self.output.read_bytes()
+        scratch = self.root / "last.json"
+        scratch.write_text("a stale one", encoding="utf-8")
+        self.changed = {CLEAN["commit"]: "changed since: faults/narrow.patch"}
+        self.assertEqual(self.said_by(shards.prove_last, scratch), 1)
+        self.assertIn("not HEAD's: changed since: faults/narrow.patch", self.said.getvalue())
+        self.assertEqual(self.output.read_bytes(), before)
+        self.changed = {}
+        self.assertEqual(self.said_by(shards.prove_last, scratch), 0, self.said.getvalue())
         joined = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual([entry["ci_run"] for entry in joined["faults"]], ["2", "1", "1"])
         self.assertEqual(joined["left_for_last"], [])
+
+    def test_a_fault_changed_after_the_join_stops_the_last_step(self):
+        self.assertEqual(self.join(record_of(entry_of(NARROW), entry_of(CONTROL))), 0)
+        before = self.output.read_bytes()
+        self.last = record_of(entry_of(WHOLE, shard=None), whole_step_clean=[])
+        with unittest.mock.patch.dict(FINGERPRINTS, narrow="another"):
+            self.assertEqual(self.said_by(shards.prove_last, self.root / "last.json"), 1)
+        self.assertIn("narrow: its fingerprint is 'print-narrow'", self.said.getvalue())
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_an_unproven_last_fault_is_not_joined(self):
+        self.assertEqual(self.join(record_of(entry_of(NARROW), entry_of(CONTROL))), 0)
+        before = self.output.read_bytes()
+        self.last = record_of(entry_of(WHOLE, verdict="UNDETECTED"), whole_step_clean=[])
+        self.assertEqual(self.said_by(shards.prove_last, self.root / "last.json"), 1)
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_the_committed_record_is_checked_as_the_whole_proof(self):
+        whole = record_of(*(entry_of(fault) for fault in FAULTS))
+        self.assertEqual(self.join(whole), 0, self.said.getvalue())
+        document = json.loads(self.output.read_text(encoding="utf-8"))
+
+        def check(**changes):
+            self.output.write_text(json.dumps({**document, **changes}), encoding="utf-8")
+            return self.said_by(shards.check_committed)
+        self.assertEqual(check(), 0, self.said.getvalue())
+        self.assertIn("holds all 3 listed", self.said.getvalue())
+        self.assertEqual(check(statement="Every fault ran its whole step."), 1)
+        self.assertIn("is not what its entries make", self.said.getvalue())
+        self.assertEqual(check(faults=document["faults"][1:]), 1)
+        self.assertIn("1 faults have no entry: whole", self.said.getvalue())
+        self.changed = {CLEAN["commit"]: "changed since: README.md, outside the paragraph"}
+        self.assertEqual(check(), 1)
+        self.assertIn("changed since: README.md", self.said.getvalue())
 
     def test_some_faults_alone_never_become_the_committed_record(self):
         document = record_of(entry_of(NARROW))

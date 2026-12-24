@@ -4614,7 +4614,11 @@ def render_proofs(path, prover=None):
     if filtered:
         text += (f" {counted_with(filtered, 'fault')} of these ran only the tests or source files "
                  f"that {'its' if filtered == 1 else 'their'} `arguments` "
-                 f"{'names' if filtered == 1 else 'name'}, clean and then faulted.")
+                 f"{'names' if filtered == 1 else 'name'}, clean and then faulted")
+        others = sum(1 for entry in partial if entry.get("fault_arguments"))
+        text += (f", but for the faulted run of {others:,}, which was of what "
+                 f"{'its' if others == 1 else 'their'} `fault_arguments` "
+                 f"{'names' if others == 1 else 'name'}." if others else ".")
     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
     if local:
         text += (f" {counted_with(local, 'run')} of these "

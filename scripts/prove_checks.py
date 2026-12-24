@@ -53,7 +53,9 @@ counts those.
 Each entry says where it was made: its commit, platform, compiler, GitHub Actions run id or null,
 and shard or null. The run id is the environment's word, which a person can set by hand. A
 narrowed proof of another commit is made again, since the whole step reads files the content key
-leaves out. --test-jobs N lets ctest run N tests at once in the steps that run it, clean and
+leaves out. With --only, an entry the run leaves alone must stand at HEAD: its fault's fingerprint
+is as it is now, and nothing changed since its commit but the record and the text the two pages
+make from it, which is compared by making it again. Otherwise the run is refused. --test-jobs N lets ctest run N tests at once in the steps that run it, clean and
 faulted alike, where check.sh runs one at a time; the entry's test_jobs says so. --record writes
 the record elsewhere, and --shard names the part of the proof this run is;
 scripts/proof_shards.py splits the proof into such parts and joins their records.
@@ -122,6 +124,9 @@ NARROWED_STEP = "py-scripts"
 NARROWED_STEP_FILES = ("tests/scripts/test_*.py", "tests/compare/test_guard.py")
 # Proven after the rest: the step passes only on a tree whose committed record is of its key.
 LEFT_FOR_LAST = ("ties-measured-code-changed",)
+# What the commit that holds the record writes, and the paragraph of README.md made from it.
+RECORD_FILES = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
+PROOFS_PARAGRAPH = re.compile(r"(<!-- proofs:begin[^\n]*-->\n).*?(<!-- proofs:end -->)", re.S)
 # The steps --test-jobs is for.
 CTEST_STEPS = ("dev-test", "asan-test", "tsan-test")
 # check.sh's options that leave part of a step unrun.
@@ -937,16 +942,16 @@ FAULTS = (
     Fault("fuzz-run-length-maximal-runs", "fuzz-run-length", "the run-length decoder stops "
           "refusing two neighbouring runs of one value", EXIT_LIBFUZZER, "check_rle_column:",
           arguments=FUZZ_ARGUMENTS),
-    # The seed generator takes real store files apart and rebuilds them, so a parser that
-    # misreads every valid file stops fuzz-build before any fuzzing, as it does here: the
-    # parser refuses the file, and the generator throws what it says. The fault after it is one
-    # only a corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught
+    # What this shows is that fuzz-build fails when the seed generator it runs aborts, and no
+    # more of the parser than any test that opens a valid file shows: the generator takes real
+    # store files apart and rebuilds them, the parser refuses each one, and the generator throws
+    # what it says. The fault after it is one only a corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught
     # exception its own way, so the text expected is the exception's own; the exit code shows the
     # abort. A parser that opened the file and misread its parts would not do: the generator reads
     # them unchecked, and what it then does differs between the C++ libraries.
-    Fault("fuzz-container-metadata-start", "fuzz-build", "the container parser starts the "
-          "footer's metadata area one byte past the section entries, so finds it a byte short and "
-          "refuses every valid file", EXIT_SEED_GENERATOR, "bad footer: metadata size"),
+    Fault("fuzz-build-seed-generator-aborts", "fuzz-build", "the container parser counts the "
+          "footer's metadata a byte short, so it refuses every valid file, and the seed generator "
+          "aborts while fuzz-build runs it", EXIT_SEED_GENERATOR, "bad footer: metadata size"),
     Fault("fuzz-container-block-reserved", "fuzz-container", "the container parser stops "
           "refusing a block entry whose reserved field is not zero, so a file the writer cannot "
           "make is accepted", EXIT_LIBFUZZER, "check_container:", arguments=FUZZ_ARGUMENTS),
@@ -3879,6 +3884,61 @@ FAULTS = (
           CHECK_FAILED,
           "FAIL: test_a_fault_of_a_test_that_takes_a_value_fits_what_either_ctest_prints "
           "(__main__.CleanLog"),
+    Fault("record-check-unlike-its-entries-passes", "py-scripts",
+          "proof_shards.py check passes a record whose statement its entries do not make",
+          CHECK_FAILED,
+          "FAIL: test_the_committed_record_is_checked_as_the_whole_proof (__main__.JoinFiles"),
+    Fault("record-check-of-some-faults-passes", "py-scripts",
+          "proof_shards.py check passes a record that lacks the last fault",
+          CHECK_FAILED,
+          "FAIL: test_the_committed_record_is_checked_as_the_whole_proof (__main__.JoinFiles"),
+    Fault("prover-entries-left-alone-unjudged", "py-scripts",
+          "a run of some faults leaves the entry of another whose patch changed since",
+          CHECK_FAILED,
+          "FAIL: test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand "
+          "(__main__.Narrowing"),
+    Fault("prover-entries-left-alone-commit-unjudged", "py-scripts",
+          "a run of some faults leaves the entry of another made at a commit that HEAD differs "
+          "from",
+          CHECK_FAILED,
+          "FAIL: test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand "
+          "(__main__.Narrowing"),
+    Fault("prover-last-fault-added-unjudged", "py-scripts",
+          "prove_checks.py adds the last fault to a record without judging its other entries as "
+          "the join does",
+          CHECK_FAILED,
+          "FAIL: test_the_last_fault_is_not_added_to_a_record_here (__main__.Narrowing"),
+    Fault("record-exception-takes-any-file", "py-scripts",
+          "an entry stands at a HEAD whose planted faults changed since its commit",
+          CHECK_FAILED,
+          "FAIL: test_any_other_file_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-pages-not-made-again", "py-scripts",
+          "an entry stands at a HEAD whose essay was edited by hand since its commit",
+          CHECK_FAILED,
+          "FAIL: test_a_hand_edit_of_a_page_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-readme-by-name", "py-scripts",
+          "an entry stands at a HEAD whose README was edited by hand since its commit",
+          CHECK_FAILED,
+          "FAIL: test_a_hand_edit_of_a_page_is_a_change (__main__.BesideTheRecord"),
+    Fault("record-exception-in-a-changed-work-tree", "py-scripts",
+          "the pages are made again from a work tree that differs from HEAD",
+          CHECK_FAILED,
+          "FAIL: test_what_cannot_be_compared_is_no_stand (__main__.BesideTheRecord"),
+    Fault("prover-page-fault-voided-by-the-record", "py-scripts",
+          "committing the proof record voids the faults that edit the README",
+          CHECK_FAILED,
+          "FAIL: test_committing_the_record_leaves_a_page_faults_fingerprint "
+          "(__main__.BesideTheRecord"),
+    Fault("prover-other-faulted-run-unsaid", "py-scripts",
+          "the record's statement says a faulted run was of the clean run's tests where it was "
+          "of others",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("render-other-faulted-run-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that a faulted run was of other "
+          "tests than the clean one",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
@@ -3986,14 +4046,80 @@ def patched_paths(patch_text):
 
 @functools.cache
 def head_blobs():
-    """Every committed file's blob id at HEAD."""
+    """Every committed file's blob id at HEAD, but for README.md a digest of its text without the
+    paragraph render_results.py makes from the record: committing the record changes that text
+    alone, and would else void the faults that edit the page."""
     listing = git_in(REPO_ROOT, "ls-tree", "-r", "-z", "HEAD")
     blobs = {}
     for entry in listing.split("\0"):
         if "\t" in entry:
             meta, path = entry.split("\t", 1)
             blobs[path] = meta.split()[2]
+    if "README.md" in blobs:
+        page = without_proofs_paragraph(committed_text("HEAD", "README.md"))
+        blobs["README.md"] = hashlib.sha256(page.encode()).hexdigest()
     return blobs
+
+
+def committed_text(commit, path):
+    done = run(["git", "-C", str(REPO_ROOT), "show", f"{commit}:{path}"])
+    if done.returncode != 0:
+        raise RuntimeError(f"git show {commit}:{path}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def without_proofs_paragraph(page):
+    return PROOFS_PARAGRAPH.sub(r"\1\2", page)
+
+
+def head_commit():
+    return git_in(REPO_ROOT, "rev-parse", "HEAD")[:12]
+
+
+def changed_beside_the_record(commit):
+    """What, beside the proof record and the text made from it, differs between a commit and HEAD,
+    or "" if nothing does: only then does an entry made there stand at HEAD. The content key cannot
+    tell, for the faults, the prover and the pages are outside it. The pages are compared by
+    making them again, so a hand edit of either is a difference."""
+    if commit == head_commit():
+        return ""
+    if not re.fullmatch("[0-9a-f]{12}", str(commit)):
+        return f"{commit!r} is no commit id"
+    try:
+        changed = git_in(REPO_ROOT, "diff", "--no-renames", "--name-only", commit, "HEAD", "--")
+        if other := sorted(set(changed.splitlines()) - RECORD_FILES):
+            return f"changed since: {', '.join(other)}"
+        then, now = (without_proofs_paragraph(committed_text(at, "README.md"))
+                     for at in (commit, "HEAD"))
+        if then != now:
+            return "changed since: README.md, outside the paragraph made from the record"
+        if edited := git_in(REPO_ROOT, "status", "--porcelain", "--untracked-files=no"):
+            return f"the work tree is not HEAD's, so its pages cannot be made again: {edited}"
+    except RuntimeError as error:
+        return f"it cannot be compared with HEAD: {error}"
+    for script, *options in (("render_results.py", "--check", "--pages-only"),
+                             ("render_writeup.py", "--check")):
+        done = run([sys.executable, "-I", str(REPO_ROOT / "scripts" / script), *options])
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip().splitlines()
+            return (f"{script} makes another page than HEAD's from the committed record: "
+                    f"{said[-1] if said else f'exit {done.returncode}'}")
+    return ""
+
+
+def fallen_entries(entries):
+    """{fault id: why} of the entries that do not stand at HEAD."""
+    by_id, fallen = {fault.id: fault for fault in FAULTS}, {}
+    changed = {commit: changed_beside_the_record(commit)
+               for commit in {entry.get("commit") for entry in entries.values()}}
+    for name, entry in entries.items():
+        if name not in by_id:
+            fallen[name] = "it is listed no longer"
+        elif entry.get("fingerprint") != fingerprint(by_id[name]):
+            fallen[name] = "the fault, or what it edits, changed since"
+        elif changed[entry.get("commit")]:
+            fallen[name] = f"made at {entry.get('commit')}, {changed[entry.get('commit')]}"
+    return fallen
 
 
 def patch_of(fault):
@@ -4342,7 +4468,7 @@ def made_here(compiler, shard):
     faults and prover the content key leaves out. A run counts as CI's only where the
     environment says it is GitHub Actions': nothing here can check that word."""
     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
-    return {"commit": git_in(REPO_ROOT, "rev-parse", "HEAD")[:12],
+    return {"commit": head_commit(),
             "platform": f"{platform.system()} {platform.machine()}", "compiler": compiler,
             "ci_run": os.environ.get("GITHUB_RUN_ID") if in_ci else None, "shard": shard}
 
@@ -4363,9 +4489,13 @@ def record_of(key, commit, entries, clean_runs):
                       "each run that did so, as whole_step_clean lists; it was not run whole with "
                       "those faults applied.")
     if len(partial) > narrowed:
-        statement += (f" In {len(partial) - narrowed} of them both runs were of the tests or "
+        statement += (f" In {len(partial) - narrowed} of them the clean run was of the tests or "
                       "source files alone that --test-regex or --tidy-files in their arguments "
                       "names, and whole_step_clean says nothing of their steps.")
+        others = sum(1 for entry in partial if entry.get("fault_arguments"))
+        statement += (" The faulted run was of the same ones" + (
+            f", but in {others}, where it was of what their fault_arguments name." if others
+            else "."))
     at_once = [entry["test_jobs"] for entry in ordered if (entry.get("test_jobs") or 1) > 1]
     if at_once:
         statement += (f" In {len(at_once)} of these {len(ordered)} runs ctest ran up to "
@@ -4445,6 +4575,20 @@ def main(argv=None):
     entries = load_results(key)
     clean_runs = load_record(key).get("whole_step_clean", [])
     may_narrow = None
+    # What this run does not prove again must stand as it is, or the record would look whole. What
+    # it does is dropped now if its fault changed, so a run that stops halfway leaves none of it.
+    asked = {fault.id: fault for fault in chosen}
+    kept = {name: entry for name, entry in entries.items() if name not in asked}
+    entries = {name: entry for name, entry in entries.items()
+               if name in kept or entry.get("fingerprint") == fingerprint(asked[name])}
+    if kept and any(fault.id in LEFT_FOR_LAST for fault in chosen):
+        raise SystemExit("prove_checks: the last fault is added to a record by scripts/"
+                         "proof_shards.py last, which judges every other entry again")
+    if fallen := fallen_entries(kept):
+        raise SystemExit("prove_checks: the record holds entries that do not stand at HEAD, and "
+                         "this run would leave them there. Prove them too, or give --record "
+                         "another file:\n" + "\n".join(f"{name}: {why}" for name, why in
+                                                       fallen.items()))
     prepare_tree()
     args.raw_logs.mkdir(parents=True, exist_ok=True)
 

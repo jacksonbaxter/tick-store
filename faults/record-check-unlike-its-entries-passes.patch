@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..29c7914 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -357,7 +357,7 @@ def check_committed():
+     document = judged([prove_checks.OUTPUT], complete=True)
+     if document is None:
+         return 1
+-    if document != json.loads(prove_checks.OUTPUT.read_text(encoding="utf-8")):
++    if document["faults"] != json.loads(prove_checks.OUTPUT.read_text())["faults"]:
+         print(f"proof_shards: {prove_checks.OUTPUT.name} is not what its entries make",
+               file=sys.stderr)
+         return 1

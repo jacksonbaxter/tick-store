@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..fba8674 100644
+index 055348f..1b63d08 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4124,7 +4124,7 @@ def run_check(fault, arguments, label, raw_folder, test_jobs=1):
+@@ -4286,7 +4286,7 @@ def run_check(fault, arguments, label, raw_folder, test_jobs=1):
                 *arguments]
      env = check_environment()
      env.pop("CTEST_PARALLEL_LEVEL", None)

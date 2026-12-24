@@ -628,6 +628,7 @@ class Narrowing(unittest.TestCase):
                 compiler_name=lambda: "a compiler", content_key=lambda: "sha256:" + "a" * 64,
                 source_commit=lambda: "0123456789ab", fingerprint=lambda fault: "f" * 12,
                 git_in=lambda root, *arguments: commit + "0" * 28, OUTPUT=prove.OUTPUT,
+                changed_beside_the_record=lambda at: "" if at == commit else "changed since: x",
                 **nothing), \
                 unittest.mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7",
                                                       "GITHUB_ACTIONS": actions}), \
@@ -678,6 +679,29 @@ class Narrowing(unittest.TestCase):
         self.assertEqual((code, clean_runs), (0, 1))
         self.assertEqual({entry["commit"] for entry in record["faults"]}, {"ba9876543210"})
 
+    def test_a_run_of_some_faults_leaves_no_entry_that_does_not_stand(self):
+        path = self.scratch_record()
+        self.run_main(path, "--narrow")
+        before = path.read_bytes()
+        # At another commit whose tree differs by more than the record, then with a fault changed.
+        with self.assertRaisesRegex(SystemExit, "narrowed-too: made at 0123456789ab, changed "):
+            self.run_main(path, "--narrow", "--only", "narrowed", commit="ba9876543210")
+        document = json.loads(before)
+        document["faults"][1]["fingerprint"] = "e" * 12
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "narrowed-too: the fault, or what it edits, "):
+            self.run_main(path, "--narrow", "--only", "narrowed")
+        self.assertEqual(json.loads(path.read_text()), document)
+        # The one that changed can be proven alone, for the other stands.
+        self.assertEqual(self.run_main(path, "--narrow", "--only", "narrowed-too")[0], 0)
+
+    def test_the_last_fault_is_not_added_to_a_record_here(self):
+        path = self.scratch_record()
+        self.run_main(path, "--narrow", "--only", "narrowed")
+        with unittest.mock.patch.object(prove, "LEFT_FOR_LAST", ("narrowed-too",)), \
+                self.assertRaisesRegex(SystemExit, "proof_shards.py last"):
+            self.run_main(path, "--narrow", "--only", "narrowed-too")
+
     def test_a_run_id_outside_github_actions_is_not_recorded_as_ci(self):
         for actions in ("", "false"):
             with self.subTest(actions=actions):
@@ -688,12 +712,14 @@ class Narrowing(unittest.TestCase):
         # Counted from the entries the prover makes, one of each kind.
         filtered = [dataclasses.replace(FAULT, id=f"filtered{option}", arguments=(option, "One"))
                     for option in ("--test-regex", "--tidy-files")]
+        filtered[1] = dataclasses.replace(filtered[1], fault_arguments=("--tidy-files", "Two"))
         faults, entries = (FAULT, NARROWED, *filtered), {}
         for fault in faults:
             only = THIS_FILE if fault is NARROWED else None
             entry, given = self.run_with(fault, run_of(0, "PASS", 0, ""), run_of(1, "FAIL", 1, ""),
                                          narrowed_to=only, may_narrow=True)
-            self.assertEqual(given, [tuple(entry["arguments"])] * 2)
+            self.assertEqual(given, [tuple(entry["arguments"]),
+                                     (*entry["arguments"], *entry["fault_arguments"])])
             self.assertIs(entry["whole_step"], fault is FAULT, fault.id)
             entries[fault.id] = entry
 
@@ -702,7 +728,10 @@ class Narrowing(unittest.TestCase):
         with unittest.mock.patch.object(prove, "FAULTS", faults):
             self.assertIn("3 of these 4 runs did not run the whole step, clean or faulted", said())
             self.assertIn("In 1 of them both runs were of the one py-scripts test file", said())
-            self.assertIn("In 2 of them both runs were of the tests or source files alone", said())
+            self.assertIn("In 2 of them the clean run was of the tests or source files alone",
+                          said())
+            self.assertIn("The faulted run was of the same ones, but in 1, where it was of what "
+                          "their fault_arguments name.", said())
             del entries[NARROWED.id]
             self.assertIn("2 of these 3 runs did not run the whole step, clean or faulted", said())
             self.assertNotIn("py-scripts", said())
@@ -746,6 +775,109 @@ class Narrowing(unittest.TestCase):
             prove.run_check(NARROWED, (), "clean", root / "build" / "raw")
         self.assertFalse((root / "scripts" / "__pycache__" / "a.pyc").exists())
         self.assertTrue((root / "build" / "kept").exists())
+
+
+class BesideTheRecord(unittest.TestCase):
+    """What may change between an entry's commit and HEAD: the record, and what the two pages make
+    from it. Each page's script here makes it from the record, as the real ones do."""
+
+    RESULTS = """import sys, pathlib
+assert sys.argv[1:] == ["--check", "--pages-only"]
+record, page = (pathlib.Path(name).read_text() for name in ("results/check-proofs.json", "README.md"))
+sys.exit("the README is stale" if f"-->\\nIt holds {record}<!-- proofs:end -->" not in page else 0)
+"""
+    ESSAY = """import sys, pathlib
+assert sys.argv[1:] == ["--check"]
+record, page = (pathlib.Path(name).read_text() for name in ("results/check-proofs.json", "WRITEUP.md"))
+sys.exit("the essay is stale" if page != f"The essay. {record}" else 0)
+"""
+    README = ("# A page\n\n<!-- proofs:begin, generated -->\nIt holds {record}<!-- proofs:end -->\n"
+              "\nIts prose.\n")
+
+    def setUp(self):
+        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT)).resolve()
+        self.addCleanup(shutil.rmtree, self.root)
+        scratch_git(self.root, "init", "-q")
+        scratch_git(self.root, "config", "gc.auto", "0")
+        scratch_git(self.root, "config", "maintenance.auto", "false")
+        at_root = 'import os, pathlib\nos.chdir(pathlib.Path(__file__).parents[1])\n'
+        scratch_write(self.root, "scripts/render_results.py", at_root + self.RESULTS)
+        scratch_write(self.root, "scripts/render_writeup.py", at_root + self.ESSAY)
+        scratch_write(self.root, "faults/one.patch", "a fault\n")
+        self.proven_at = self.record("nothing\n")
+        patch = unittest.mock.patch.object(prove, "REPO_ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        prove.head_blobs.cache_clear()
+        self.addCleanup(prove.head_blobs.cache_clear)
+
+    def record(self, text):
+        """A commit of the record and of both pages as they are made from it."""
+        scratch_write(self.root, "results/check-proofs.json", text)
+        scratch_write(self.root, "README.md", self.README.format(record=text))
+        scratch_write(self.root, "WRITEUP.md", f"The essay. {text}")
+        return self.commit()
+
+    def commit(self):
+        scratch_git(self.root, "add", "-A")
+        scratch_git(self.root, "commit", "-q", "-m", "a commit")
+        return scratch_git(self.root, "rev-parse", "HEAD")[:12]
+
+    def edit(self, name, old, new):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def why(self):
+        return prove.changed_beside_the_record(self.proven_at)
+
+    def test_the_record_and_what_the_pages_make_of_it_may_change(self):
+        self.assertEqual(self.why(), "")
+        self.record("809 runs\n")
+        self.assertEqual(self.why(), "")
+        self.record("810 runs\n")
+        self.assertEqual(self.why(), "")
+
+    def test_a_hand_edit_of_a_page_is_a_change(self):
+        for name, old, new, said in (
+                ("README.md", "Its prose.", "It is the fastest.",
+                 "README.md, outside the paragraph made from the record"),
+                ("README.md", "It holds 809", "It holds 900", "makes another page"),
+                ("WRITEUP.md", "The essay.", "The essay. It is the fastest.", "makes another page")):
+            with self.subTest(name=name, new=new):
+                self.record("809 runs\n")
+                self.edit(name, old, new)
+                self.commit()
+                self.assertIn(said, self.why())
+
+    def test_any_other_file_is_a_change(self):
+        for name in ("faults/one.patch", "scripts/prove_checks.py", "docs/checks.md"):
+            with self.subTest(name=name):
+                self.proven_at = self.record(f"before {name}\n")
+                scratch_write(self.root, name, "another\n")
+                self.record("809 runs\n")
+                self.assertEqual(self.why(), f"changed since: {name}")
+
+    def test_what_cannot_be_compared_is_no_stand(self):
+        self.record("809 runs\n")
+        for commit in (None, "", "HEAD", "--help", "0" * 12):
+            with self.subTest(commit=commit):
+                self.assertTrue(prove.changed_beside_the_record(commit))
+        self.edit("README.md", "Its prose.", "Not committed.")
+        self.assertIn("the work tree is not HEAD's", self.why())
+
+    def test_committing_the_record_leaves_a_page_faults_fingerprint(self):
+        def digest():
+            prove.head_blobs.cache_clear()
+            return prove.head_blobs()["README.md"]
+        before = digest()
+        self.record("809 runs\n")
+        self.assertEqual(digest(), before)
+        self.edit("README.md", "Its prose.", "Other prose.")
+        self.commit()
+        self.assertNotEqual(digest(), before)
 
 
 @unittest.skipIf(EXPORTED, "an exported tree has no HEAD to read the key's paths from")

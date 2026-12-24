@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..cf7e354 100644
+index 055348f..9040490 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4241,7 +4241,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
+@@ -4403,7 +4403,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
          "fingerprint": fingerprint(fault),
          "expected_exit": fault.expected_exit,
          "expected_string": fault.expected_string,

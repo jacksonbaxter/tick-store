@@ -3709,7 +3709,8 @@ class ProofsBlockTest(Scratch):
                                                      "Darwin arm64", "Linux x86_64")):
             entry.update(platform=where, narrowed_to=None, whole_step=True)
         document["faults"][0].update(narrowed_to="tests/scripts/test_x.py", whole_step=False)
-        document["faults"][1].update(whole_step=False, arguments=["--test-regex", "One"])
+        document["faults"][1].update(whole_step=False, arguments=["--test-regex", "One"],
+                                     fault_arguments=["--test-regex", "None"])
         self.write_proofs(document)
         self.assertEqual(self.render().returncode, 0)
         self.assertIn("made at source commit `0123456`, 3 on Linux x86_64 and 1 on Darwin arm64: ",
@@ -3719,7 +3720,8 @@ class ProofsBlockTest(Scratch):
                       "ran whole on the clean tree once in each job that did so.", self.paragraph())
         self.assertIn(" 2 runs of these were of part of a step, not the whole. ", self.paragraph())
         self.assertIn(" 1 fault of these ran only the tests or source files that its `arguments` "
-                      "names, clean and then faulted.", self.paragraph())
+                      "names, clean and then faulted, but for the faulted run of 1, which was of "
+                      "what its `fault_arguments` names.", self.paragraph())
 
     def test_runs_made_outside_ci_are_said_to_be_so(self):
         document = proofs_document(["PROVEN", "PROVEN"])

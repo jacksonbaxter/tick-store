@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..fbf0fcc 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4494,7 +4494,7 @@ def record_of(key, commit, entries, clean_runs):
+                       "names, and whole_step_clean says nothing of their steps.")
+         others = sum(1 for entry in partial if entry.get("fault_arguments"))
+         statement += (" The faulted run was of the same ones" + (
+-            f", but in {others}, where it was of what their fault_arguments name." if others
++            f", but in {others}, where it was of what their fault_arguments name." if others > 1
+             else "."))
+     at_once = [entry["test_jobs"] for entry in ordered if (entry.get("test_jobs") or 1) > 1]
+     if at_once:

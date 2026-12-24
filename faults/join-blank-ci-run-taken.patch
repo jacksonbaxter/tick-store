@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 404e0de..577e4e9 100644
+index 987f6a7..8d1e766 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -201,7 +201,7 @@ def place_problems(entry, shard):
+@@ -205,7 +205,7 @@ def place_problems(entry, shard):
                  "CI run and shard it was made"]
      problems = []
      run = entry["ci_run"]

@@ -1,10 +1,10 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 8366a03..543c2c9 100644
+index 055348f..ec163c9 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4331,7 +4331,7 @@ def record_of(key, commit, entries, clean_runs):
-                       "source files alone that --test-regex or --tidy-files in their arguments "
-                       "names, and whole_step_clean says nothing of their steps.")
+@@ -4497,7 +4497,7 @@ def record_of(key, commit, entries, clean_runs):
+             f", but in {others}, where it was of what their fault_arguments name." if others
+             else "."))
      at_once = [entry["test_jobs"] for entry in ordered if (entry.get("test_jobs") or 1) > 1]
 -    if at_once:
 +    if len(at_once) == len(ordered) > 1:

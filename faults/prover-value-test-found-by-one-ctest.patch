@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 826a9ad..6318c8d 100644
+index 055348f..1dce868 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -896,7 +896,7 @@ FAULTS = (
+@@ -902,7 +902,7 @@ FAULTS = (
            f"{GTEST_FAILED}FuzzRegression/BoundSeeds.CountWhatTheTableGivesThem/"
            f"run_length{WITH_VALUE}",
            arguments=("--test-regex", "BoundSeeds.CountWhatTheTableGivesThem"

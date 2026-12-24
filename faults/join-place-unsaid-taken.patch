@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 404e0de..ec7ae11 100644
+index 987f6a7..aaa64c8 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -195,8 +195,7 @@ def place_of(item):
+@@ -199,8 +199,7 @@ def place_of(item):
  def place_problems(entry, shard):
      """What is wrong with where an entry says it was made, for a fault the split gives this
      shard, or None for one left for last, which may be proven anywhere."""
