@@ -49,10 +49,12 @@ timed hours apart may have run at different clocks; what that costs was not meas
 **The comparison.** Parquet, ArcticDB and QuestDB each ran the setup the comparison fixed for it in
 advance, plus the setups a selection run on a slice kept, among them ArcticDB with a table per
 stock. The others read the day as parsed columns this project exported, {{cmpL_others_input_gb}} GB;
-tick-store, its ITCH file. Each query ran {{cmpL_warm_runs}} times
+tick-store, its ITCH file. The query clocks cover different work: tick-store's stops with the rows in its query
+process's memory, QuestDB's after sending every row to Python and building an Arrow table, which Parquet and ArcticDB
+build in process; this favours tick-store against QuestDB, mostly on Q2, by an amount not measured. Each query ran {{cmpL_warm_runs}} times
 warm, its processes proven to read nothing from storage, host swapping counted apart, and {{cmpL_cold_runs}} times cold, proven evicted. A
 write without a flush (class A) returns when the data is in the page cache; a flushed write (class
-B), after a proven flush to the device. Each write is judged on both clocks, the total and
+B), after a proven flush to the device. Each write is judged on both clocks, total and
 engine-only. {{cmpL_method_input_note}} This favours tick-store.
 
 Every figure here from a results file the [figure list]({{path:figures}}) names was measured
@@ -71,8 +73,7 @@ a time or stock filter reads the footer alone.
 stock locate, the day's 16-bit number for each stock, and kept in file order within each stock, so
 a single-stock query reads a range of each of the {{code:column_count}} columns. The `locate`
 column holds each record's position in the segment's file order: the
-permutation that puts the sorted runs back in file order, which a window across every stock must
-decode whole. Columns are cut into pieces of {{code:piece_values}} values, the unit read and
+permutation, which a window across every stock must decode whole. Columns are cut into pieces of {{code:piece_values}} values, the unit read and
 checked, each holding {{code:piece_codec_blocks}} codec blocks of {{code:column_block_values}}
 values behind an {{code:block_frame_bytes}}-byte frame.
 
@@ -98,7 +99,7 @@ price in file order, {{ce_add_price_pl_best_bits}} per stock and {{ce_add_price_
 per stock and side; as built, prices cost {{ss_add_price_bits}}. Per-stock figures here leave out
 the permutation, which the store pays {{ss_locate_bits}} bits a record for.
 
-**Timestamps: delta, not delta-of-delta.** ITCH timestamps do not tick at regular intervals: the
+**Timestamps: delta, not delta-of-delta.** ITCH timestamps are irregular: the
 ideal code for a delta in file order is {{ce_ts_ideal_delta_bits}} bits, for a delta-of-delta
 {{ce_ts_ideal_dod_bits}}. PFOR delta reaches {{ce_ts_best_bits}}, its patches saving
 {{ce_ts_patch_saving_bits}} bits against the same codec unpatched. I keep timestamps per stock as
@@ -110,8 +111,7 @@ column's count, stock order costs timestamps {{sort_ts_cost_mb}} MB, new orders'
 {{sort_creation_cost_mb}} MB ({{ce_creation_ref_bits}} against {{ss_creation_ref_bits}}) and the permutation {{ss_locate_mb}} MB,
 where file order, to code distances within the stock, would need {{sort_file_locate_all_mb}} MB, at the best
 codec measured, for every message's stock; it saves prices {{sort_price_saving_mb}} MB. On these columns the sort costs {{sort_net_mb}} MB net. Distances within the stock are a code in file order too, so the sort does not buy the
-references' {{ss_ref_distance_bits}}. The other columns were not set out this way, and the committed files hold no
-whole store in file order, so the store's net was not measured.
+references' {{ss_ref_distance_bits}}. The store's net was not measured: no committed file holds a store in file order.
 
 **Segment size.** The comparison ran {{seg1_records}}-record segments beside the default
 {{seg_records}}. At the default each stock's run is {{seg_run_ratio}} times as long: Q2 touches
@@ -121,30 +121,33 @@ whole store in file order, so the store's net was not measured.
 decodes its segment's whole permutation; Q4's {{cmpL_q4_rows}} rows decode
 {{cmpL_ts_q4_values}} values over every column read at the default against {{cmpL_seg1_q4_values}}, so Q4 takes {{cmpL_ts_q4_warm_med_ms}} ms
 against {{cmpL_seg1_q4_warm_med_ms}} {{seg1_q4_flag}} and Q1 {{cmpL_ts_q1_warm_med_ms}} against
-{{cmpL_seg1_q1_warm_med_ms}}: on the Ryzen the default loses both to the smaller segments. The default
-was picked by a rule I wrote before any layout was timed: each layout small enough on disk scores
+{{cmpL_seg1_q1_warm_med_ms}}: on the Ryzen the default loses both to the smaller segments. I picked the
+default by a rule written before any layout was timed: each layout small enough on disk scores
 a point on each of Q1 to Q5, warm and cold, on the M4, where it is within a few percent of the
 quickest, and the most points win. I did not pick again on the Ryzen.
 
 ## Codecs, and whether Gorilla lost
 
-Gorilla, the codec Facebook published for time series, was built as published, delta-of-delta for
-timestamps and XOR of successive doubles for values. It {{verdict:gorilla_bits}} to plain integer codecs in size on
+I built Gorilla, the codec Facebook published for time series: delta-of-delta for timestamps, its published
+bit buckets widened and tuned on this feed in file order, and XOR of successive doubles for values. It {{verdict:gorilla_bits}} to plain integer codecs in size on
 every column but the near-empty `mwcb_level`, where, with {{ce_mwcb_values}} values a day, it takes
 {{ce_mwcb_gorilla_bytes}} bytes against {{ce_mwcb_best_bytes}} ([codec evaluation]({{path:ce}})).
 
 | Column and order | Gorilla, bits per value | Gorilla over the best integer codec |
 |---|---|---|
 | Timestamps, file order | {{ce_ts_gorilla_bits}} | {{ce_ts_gorilla_over_best}}x |
-| Timestamps, per stock* | {{ce_tspl_gorilla_bits}} | {{ce_tspl_gorilla_over_best}}x |
+| Timestamps, per stock*, file-order buckets** | {{ce_tspl_gorilla_bits}} | {{ce_tspl_gorilla_over_best}}x |
 | Add prices, file order, dollar doubles | {{ce_price_xor_dollars_bits}} | {{cr5_add_file_dollars}} |
 | Add prices, file order, integer-valued doubles | {{ce_price_xor_integer_bits}} | {{cr5_add_file_best}} |
 | Add prices, per stock*, integer-valued doubles | {{ce_price_pl_xor_integer_bits}} | {{cr5_add_pl_best}} |
 
 \* Without the permutation's cost.
 
+\*\* Buckets tuned per stock would take about {{cn_tspl_gorilla_best_widths_bits}} bits, {{cn_tspl_gorilla_best_widths_x}}x,
+by arithmetic on the [census]({{path:cn}}); not built.
+
 A price with cents has a finite binary form only at .00, .25, .50 or .75, so successive dollar doubles XOR to many
-significant bits; an integer tick count stored as a double removes that. In decode time Gorilla
+significant bits; an integer-valued double avoids that. In decode time Gorilla
 takes {{cdM_ds6_ts}} as long as the store's codecs on timestamps on the M4 and {{cdM_ds6_price}} on
 prices, and {{cdL_ds7_ts}} and {{cdL_ds7_price}} on the Ryzen; why the timestamp ratio differs
 between the hosts was not measured.
@@ -152,20 +155,20 @@ between the hosts was not measured.
 **What the writer chooses.** Each column has a fixed codec family: PFOR (plain, delta, head delta,
 scaled), a dictionary, run-length, raw bytes, or ranked PFOR, and zstd over a piece where it saves
 bytes. zstd still shrinks {{ss_add_price_zstd_blocks}} of {{ss_add_price_blocks}} PFOR-coded price
-pieces, so PFOR leaves redundancy across values that a block-local code does not reach.
+pieces, so PFOR leaves redundancy that a block-local code does not reach.
 
 ## Decode: kernels and SIMD
 
 **The vector layout.** A full PFOR vector is {{code:vector_values}} values at a bit width in
 {{code:lanes}} lanes of {{code:lane_word_bits}}-bit words, value i in lane i mod {{code:lanes}}, so
-a row of {{code:lanes}} values unpacks from {{code:lanes}} consecutive words with a shift. Deltas
+a row unpacks from {{code:lanes}} consecutive words with a shift. Deltas
 stay in value order, so the inverse delta is a prefix sum across each row's lanes.
 
 **Which kernels the store calls.** On every instruction set the decoder calls the interleaved and
 linear unpacks, the frame-of-reference add and the two-pass delta. On AVX2 it also fuses unpack,
 base and prefix sum for a full delta vector with no exceptions; on NEON and scalar that fused
-kernel is benchmarked, never called. The narrow fused unpack, Stream VByte and the
-delta-of-delta reconstruct are benchmark-only too.
+kernel is benchmarked, never called, like the narrow fused unpack, Stream VByte and the
+delta-of-delta reconstruct everywhere.
 
 **What SIMD bought.** On the M4, NEON over scalar, medians over widths: linear unpack
 {{skM_linear_speedup}}x, two-pass delta {{skM_two_pass_speedup}}x, fused delta
@@ -174,10 +177,10 @@ delta-of-delta reconstruct are benchmark-only too.
 {{skL_unpack_speedup}}x, two-pass delta {{skL_two_pass_speedup}}x {{skL_two_pass_flag}} and fused {{skL_fused_speedup}}x {{skL_fused_flag}} on the Ryzen.
 
 **What SIMD changes end to end.** The same binary at AVX2 on the Ryzen, against itself capped to scalar,
-changes the warm engine median by {{d3_simd_q1_pct}}%, {{d3_simd_q2_pct}}%, {{d3_simd_q3_pct}}%,
-{{d3_simd_q4_pct}}% and {{d3_simd_q5_pct}}% on Q1 to Q5, a negative change being time saved. A
+changes warm engine medians by {{d3_simd_q1_pct}}%, {{d3_simd_q2_pct}}%, {{d3_simd_q3_pct}}%,
+{{d3_simd_q4_pct}}% and {{d3_simd_q5_pct}}% on Q1 to Q5, negative being time saved. A
 query's own runs range {{cmpL_ts_warm_spread_min}}% to {{cmpL_ts_warm_spread_max}}% of their
-median, so on whole queries SIMD's effect is inside or near the run-to-run spread
+median, so SIMD's effect is inside or near that spread
 ([counters run]({{path:d3}}) {{mark:diag-counters}}). SIMD cost {{simd_src_lines}} lines of kernels and dispatch, {{simd_src_share}}% of the
 {{src_include_lines}} source lines.
 
@@ -204,8 +207,8 @@ instructions and {{cdL_gorilla_xor_bm}} mispredicts per price, the store's price
 
 On the M4, in a run of tick-store alone, the writer's peak resident set, which counts the mapped
 source file, is {{cmpM_seg4_rss_mb}} MB at segments of {{rtM_segment_records}} records and {{cmpM_seg1_rss_mb}} MB at
-{{cmpM_seg1_records}}; in the round trip's write, at the first, its peak memory footprint, the memory it
-owns, is {{rtM_ingest_footprint_mb}} MB, with none recorded at the second. On the Ryzen, tick-store's query process (`tick_query`) peaks at
+{{cmpM_seg1_records}}; in the round trip's write, at the first, the memory it owns
+peaks at {{rtM_ingest_footprint_mb}} MB. On the Ryzen the query process, `tick_query`, peaks at
 {{cmpL_tick_query_vmhwm_mb}} MB resident, mapped store pages included. QuestDB's day store, {{cmpL_questdb_B_alloc_gb}} GB, is larger than
 the Ryzen's {{cap_mem_gib}} GiB of memory, so warm queries run a single system at a time.
 
@@ -232,7 +235,7 @@ dictionary encoding {{d1_dict_encode_pct}}%, sorting {{d1_sort_pct}}%, parsing {
 and zstd {{d1_zstd_pct}}% ([writer profile]({{path:d1}}) {{note:diag-writer}}). If the others' engine-only clocks hold disk reads, they
 overstate their engines' work.
 
-**Queries.** ArcticDB with a table per stock takes {{cmpL_arcps_q1_warm_med_s}} s {{arcps_q1_flag}} on Q1. Q5, the day's sum of a shares column, decodes {{cmpL_ts_q5_values}} values at
+**Queries.** ArcticDB with a table per stock takes {{cmpL_arcps_q1_warm_med_s}} s {{arcps_q1_flag}} on Q1. Q5 decodes {{cmpL_ts_q5_values}} values at
 {{q5_ns_per_value}} ns each; of its sampled cycles, dictionary decoding takes {{d2_q5_dict_pct}}%,
 the C library {{d2_q5_libc_pct}}% and the unpack kernels {{d2_q5_unpack_pct}}%
 ([query profile]({{path:d2}}) {{note:diag-query}}).
@@ -244,9 +247,8 @@ distances in the day's orders; {{seg1_records}}-record segments; NEON's fused de
 per-stock minute aggregate (Q3), a sum over dictionary counts that would skip Q5's decode, a time
 index inside a run that would let Q1 and Q4 skip the permutation, and a second writer thread.
 
-A store is a single file holding a single day, written under a temporary name and published by
-rename, so a crash leaves the old file or none ([format.md](docs/format.md)); it takes no appends
-and captures no live feed.
+A store is a single day's file, published by rename, so a crash leaves the old file
+or none ([format.md](docs/format.md)); it takes no appends and no live feed.
 
 ## Targets that held
 
@@ -266,10 +268,10 @@ names systems timed while the host swapped memory.
 |---|---|---|---|---|---|
 | Timestamps, store as built | {{bar:cr3}} (KX case study, NYSE quotes) | {{ss_ts_bits}}; per stock, codec alone, {{ce_tspl_best_bits}} | {{gap_cr3_store}}; {{gap_cr3_pl}} bits | {{verdict:cr3}} | File order: {{ce_ts_best_bits}} |
 | Add prices, file order | {{bar:cr4}} (ALP paper, stock doubles) | {{ce_add_price_best_bits}} | {{gap_cr4_file}} bits | {{verdict:cr4}} | Per stock {{verdict:cr4_pl}} |
-| Gorilla's bits over the integer codec's, file order | {{bar:cr5}} (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: {{cr5_best_file_missed_min}}x to {{cr5_best_file_missed_max}}x | {{gap_cr5_least}} to {{gap_cr5_worst}} | {{verdict:cr5}} | Not measured |
+| Gorilla's bits over the integer codec's, file order | {{bar:cr5}} (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: {{cr5_best_file_missed_min}}x to {{cr5_best_file_missed_max}}x | {{gap_cr5_least}} to {{gap_cr5_worst}} | {{verdict:cr5}} | Cause unmeasured |
 | References, store as built | {{bar:cr6}} (KX case study) | new orders' own references {{ss_creation_ref_bits}}; imports {{ss_import_ref_bits}} | {{gap_cr6_creation}}; {{gap_cr6_import}} bits | {{verdict:cr6}} | New orders: {{ce_creation_ref_bits}} in file order; imports are full references |
-| Shares | {{bar:cr7}} (KX case study) | executions, trades, imbalances {{ce_shares_missed_min_bits}} to {{ce_shares_missed_max_bits}}; store, adds {{ss_add_shares_bits}}, reductions {{ss_reduce_shares_bits}} | {{gap_cr7_min}} to {{gap_cr7_max}} bits | {{verdict:cr7}} | Not measured |
-| Gorilla decode, M4 | {{bar:ds1}} (mailing-list post, smooth synthetic values) | {{cdM_ds1_ns}} | {{gap_ds1_x}}x | {{verdict:ds1}} | Not measured |
+| Shares | {{bar:cr7}} (KX case study) | executions, trades, imbalances {{ce_shares_missed_min_bits}} to {{ce_shares_missed_max_bits}}; store, adds {{ss_add_shares_bits}}, reductions {{ss_reduce_shares_bits}} | {{gap_cr7_min}} to {{gap_cr7_max}} bits | {{verdict:cr7}} | Cause unmeasured |
+| Gorilla decode, M4 | {{bar:ds1}} (mailing-list post, smooth synthetic values) | {{cdM_ds1_ns}} | {{gap_ds1_x}}x | {{verdict:ds1}} | Cause unmeasured |
 | Gorilla decode in L1 | {{bar:ds2}} (ALP paper, Intel Ice Lake) | {{cdL_gorilla_l1_cycles}} | {{gap_ds2_x}}x | {{verdict:ds2}} | {{cdL_gorilla_l1_instr}} instructions a value |
 | Delta decode, M4 | {{bar:ds3}} (FastLanes, Apple M1) | {{skM_two_pass_gvps}} | {{gap_ds3_pct}}% | {{verdict:ds3}} | {{skM_two_pass_widths_reaching}} of {{skM_two_pass_widths}} widths reach it |
 | Delta decode | {{bar:ds4}} (FastLanes, Zen 3 server) | {{skL_fused_cycles}} | {{gap_ds4_x}}x | {{verdict:ds4}} | {{skL_fused_instr}} instructions a value |
@@ -302,12 +304,12 @@ AddressSanitizer and UndefinedBehaviorSanitizer: {{g3_mac_clean}} of
 Ryzen, the shortest run {{g3_shortest_s}} s ([fuzz results]({{path:fuzz}})). The fuzzing target is
 {{verdict:g3}}.
 
-The bound-seed gate checks fixed inputs, pass or fail. A login or a backup can take
+A login or a backup can take
 executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 
 The README gives the checks and faults; the record covers {{proofs_covered}} of
-{{proofs_listed}}, {{proofs_narrowed}} on part of a step, not all.
+{{proofs_listed}}, {{proofs_narrowed}} by running only part of a step.
 
 ## Limits
 

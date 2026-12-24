@@ -17,7 +17,7 @@ file held only a compile error, so "Q1 done" was not true of it), raw/q3-man-pag
   report the E-core values, so any code reading them gets the smaller numbers.
 - Memory: 64 GiB (hw.memsize 68719476736).
 - OS: macOS 27.2 build 26B123; Darwin 27.2.0, xnu-13432.41.4~25 RELEASE_ARM64_T6041.
-- Disk: /dev/disk3s5 mounted at /System/Volumes/Data, APFS, case-insensitive, FileVault on, internal SSD, "Apple Fabric",
+- Disk: /dev/disk3s5 mounted at /System/Volumes/Data, APFS, case-insensitive, internal SSD, "Apple Fabric",
   926 GiB size, 822 GiB available at capture. Allocation block and device block both 4096 bytes.
 
 | Feature | sysctl | Executed (isaprobe) |

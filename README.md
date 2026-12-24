@@ -39,10 +39,13 @@ comparison to cpu4 and cpu6. macOS figures come from an Apple M4 Max, unpinned.
 
 Queries have a limit the store does not: an order priced at $214,748.3648 or more, or for 2^31
 shares or more, is stored exactly, but is left out of its stock's rows and minute figures and
-counts as 0 in the share sum. Neither 12302019 nor 10302019 has one.
+counts as 0 in the share sum. Neither 12302019 nor 10302019 has one
+([docs/NOTES.md](docs/NOTES.md#no-order-over-a-querys-limits-on-either-day)).
 
 - [RESULTS.md](RESULTS.md): every generated results table, every target with its verdict, the
   four-system comparison and the decode benchmarks.
+- [WRITEUP.md](WRITEUP.md): the essay, on how the store works, what was measured, and each missed
+  target with its gap and, where it was measured, the reason.
 - `BENCHMARKS.md`: the targets, and the published figure each one comes from.
 - `docs/NOTES.md`: what was tried, including what did not help, with numbers.
 - `docs/TASKS.md`: the plan.
@@ -79,7 +82,10 @@ What a build, the checks and the measurements need, each as a file in this repos
 - **Check tools:** `scripts/check.sh` also needs `actionlint`, uses `shellcheck` through it, and
   runs `py-compare` in the comparison's `.venv`. `scripts/install_tools.sh actionlint shellcheck
   ninja llvm` puts actionlint 1.7.12, ShellCheck 0.11.0, Ninja 1.13.2 and LLVM 23.1.4 into the
-  gitignored `.tools/`, each once its SHA-256 matches the pin in the script.
+  gitignored `.tools/`, each once its SHA-256 matches the pin in the script. LLVM is about 1.6 GB
+  to download.
+- **On Ubuntu 24.04:** `libstdc++-14-dev` as well (`sudo apt-get install libstdc++-14-dev`), because
+  the code uses `std::print`.
 - **Data and disk:** the reference day is 3,524,013,057 bytes compressed and 8,251,407,909
   (8.25 GB) decompressed (`scripts/data_pins.json`, "Data" above). The full-day comparison also
   needs the day's export, 23.9 GB, and at least 50 GiB free on its work folder's disk
@@ -96,9 +102,18 @@ What a build, the checks and the measurements need, each as a file in this repos
   arguments, print a load line at each end, and exit 75 when it cannot have the machine
   ([Benchmarks](#benchmarks)).
 
+With CMake installed, and the other tools fetched into `.tools/`:
+
 ```sh
+scripts/install_tools.sh actionlint shellcheck ninja llvm
+export PATH="$PWD/.tools:$PWD/.tools/llvm/bin:$PATH"
+export CC="$PWD/.tools/llvm/bin/clang" CXX="$PWD/.tools/llvm/bin/clang++"
+
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
+
+`ctest` runs the 904 tests one at a time, and took 94 minutes on the M4 Max with other work running
+([docs/NOTES.md](docs/NOTES.md#how-long-the-tests-and-the-full-check-take)).
 
 Presets, each building into `build/<preset>`: `dev`, `asan-ubsan`, `tsan`, `fuzz`,
 `coverage`, `bench`. Every build preset caps itself at 6 parallel jobs. Fuzzing is described in
@@ -136,8 +151,11 @@ scripts/check.sh --only dev-test,hygiene  # chosen steps, plus the builds they n
 scripts/check.sh --list                   # the step names
 ```
 
-One full run on the Mac with a warm build tree took about 37 minutes by that run's log, which no
-results file holds.
+The full run takes hours. In
+[CI run 51512330871](https://github.com/jacksonbaxter/tick-store/actions/runs/51512330871) the jobs
+that make it up took 5 h 30 min on the Linux runner and 5 h 4 min on the macOS one, added up. They
+fuzz each target for 4 minutes, not 20 s, and each job builds what it needs. No whole run on one
+machine has been timed with today's tests.
 
 `CC`, `CXX` and `clang-tidy` come from the environment, from the same upstream LLVM. A missing
 one is a clear error, and so is a missing `actionlint`, which `scripts/install_tools.sh
@@ -148,9 +166,10 @@ that is in use is refused.
 `--fast` builds optimised in `build/fast` and runs the unit tests, G-1 and G-2 on a small stream,
 the acceptance tests in `tests/acceptance/`, the results and page checks, actionlint and the hygiene
 check. It lets no step skip and ends with a list of what failed. It leaves out what takes longer,
-`scripts/check_ties.py`, which fails until the faults below are all proven again, and the question
-whether G-3's fuzzing ran on today's code, which any change to `src/` answers with no. The full run
-and CI's `repo` jobs ask both. CI runs `--fast` as one job of its own, `fast-check`.
+and two questions about the records that hours of runs make: `scripts/check_ties.py`, which fails
+after a change to the code until the faults below are proven again on it, and whether G-3's fuzzing
+ran on today's code, which any change to `src/` answers with no. The full run and CI's `records`
+jobs ask both. CI runs `--fast` as one job of its own, `fast-check`.
 
 The acceptance tests drive the built programs on generated days: every byte stored comes back,
 `tick_query`'s answers equal a naive calculation, and a store with a flipped bit or a cut end is
@@ -224,9 +243,10 @@ A check that cannot fail proves nothing, so `scripts/prove_checks.py` shows each
 an injected fault.
 
 ```sh
-python3 -I scripts/prove_checks.py            # resumes, skipping what is already proven
+scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp  # once, to fetch every source
+python3 -I scripts/prove_checks.py --only readme-headline-hand-edit --record build/one.json
+python3 -I scripts/prove_checks.py --narrow   # resumes, skipping what is already proven
 python3 -I scripts/prove_checks.py --force    # redoes every fault
-python3 -I scripts/prove_checks.py --only ubsan-shift-64
 ```
 
 Each fault is a patch in `faults/` or a data mutation in the script. It runs in a throwaway
@@ -236,6 +256,12 @@ expected string in its own log, so a build error cannot pass for a detection. Th
 one incremental build per preset. An undetected fault is a bug in the check. Each run is
 recorded in `results/check-proofs.json`, and the paragraph below counts what that file and the
 script's list hold.
+
+The first of these runs plants one fault, a faster ingest typed into this page's first table, and
+shows `render-check` refusing it. It takes a record of its own, `--record`, since the committed one
+takes no single run once a later commit has changed another file. `--narrow` lets a fault that names
+one Python test run only that test's file. Such a fault is proven again at each new commit; any
+other is skipped while neither it nor the code has changed.
 
 `.github/workflows/proof.yml`, started by hand, runs the proof in parallel jobs and joins their
 records. There, a fault of `py-scripts` that names one test runs only that test's file, clean and
@@ -259,7 +285,9 @@ step group, on a pinned LLVM. The steps are the same as a local run, and
 `tests/scripts/test_check_sh.py` fails if one of them is missing from the workflow. The data is
 absent on CI, so `ItchRealDay` skips visibly. The repo job makes the comparison's `.venv` from
 `compare/requirements.lock`, by hash, so `py-compare` runs its fast tests, and CI passes
-`--no-skips`, which fails any step that would skip.
+`--no-skips`, which fails any step that would skip. The `records` jobs run the two steps that hold
+the committed records against today's code, `check-ties` and `render-check`, so they can fail after
+a change to `src/` until those records are made again. No other job waits on a record.
 
 It is validated locally by actionlint with shellcheck. On GitHub, the first run failed 10 of
 its 14 jobs; the causes and fixes are in `docs/NOTES.md`, "The first runs on GitHub Actions". All
@@ -285,6 +313,9 @@ $tools/tick_roundtrip ingest $day build/12302019.tsc --durability page_cache
 $tools/tick_roundtrip verify $day build/12302019.tsc --expect-sha256 $pin
 ```
 
+**Run one ingest at a time to a store path, and never onto its own source: nothing checks either, and
+[data is lost](docs/format.md#writing-and-durability-m1-m4-m8).**
+
 `ingest` takes the durability class, `page_cache` or `device_flush`, which is never a default,
 and `--segment-records N`, by default 2^22. `verify` decodes the store segment by segment,
 re-serialises every record through the ITCH encoder, and walks those frames and the source's in
@@ -294,6 +325,24 @@ verdict and the wall time. It exits 0 on a pass, 1 on a mismatch and 2 on a usag
 mismatch names the first difference: record index, source byte offset, bit, expected and actual
 byte, and message type; a store error names the segment, column, block, file byte and record it
 refused at.
+
+`tick_query` answers one JSON request a line from that store. Here it is asked which stock had the
+most messages in the minute from 09:30:00, times being nanoseconds from midnight, and then for that
+stock's new orders in the minute:
+
+```sh
+$tools/tick_query build/12302019.tsc --day 12302019 <<'EOF'
+{"kind": "busiest_locate", "start_ns": 34200000000000, "end_ns": 34260000000000}
+{"kind": "minute_aggregate", "start_ns": 34200000000000, "end_ns": 34260000000000, "locate": 393}
+EOF
+```
+
+After a line saying the store is open, the first answer holds `"locate":393,"locate_rows":36981`:
+AMZN, whose code for the day is 393. The second holds
+`"answer":[[1577698200000000000,33163,916713,1,1991100000]]`: the minute's start, 33,163 orders for
+916,713 shares, and the lowest and highest price in ten-thousandths of a dollar. The start is in
+nanoseconds since 1970 in exchange time: 09:30 on 30 December 2019, with no time zone applied. The
+other requests, and the fields left out here, are in `include/tick_store/harness/query_cli.hpp`.
 
 To see it catch corruption, flip one bit of the store, where bit 0 is the least significant.
 Flipping the same bit again restores the file. `layout --blocks` lists every block with its

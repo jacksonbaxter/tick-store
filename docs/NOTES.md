@@ -11,6 +11,13 @@ Nobody has published columnar storage of ITCH. No source compares Parquet, Arcti
 whole-file ratio on ITCH is the gzip ratio implied by Nasdaq's own files, 2.31 to 2.34. So almost every target in BENCHMARKS.md is
 context, and the census of the pinned file is the first real measurement this project makes.
 
+### How the sources were read
+
+This is for the figures in `BENCHMARKS.md`. A research subagent opened each source, and the `Checked` column there records that I
+then opened it too and recomputed any derived figure from the raw values. For the page's reference numbers, which are context and no
+target, a research subagent opened each source, and I also opened the TritanDB, KX, ALP, VIREL and datafusion rows, but not Gorilla,
+Lemire, Stream VByte, Agner Fog or TSM-Bench, since no target rests on them.
+
 ### Pinned data
 
 - The reference day is `12302019`, because it is the same data as itch-orderbook, so the comparison between the two projects holds.
@@ -151,7 +158,7 @@ What this means for a fair run:
 ### Decisions
 
 - AVX2 kernels get a short ASan and UBSan pass on `debian`. AVX2 decoders also get their fuzz runs on `debian`, because the Mac cannot
-  execute them. These run through `~/quant-projects/bin/heavy.sh`, avoid `cpu4` and `cpu5`, and must not overlap a measurement.
+  execute them. These run through `heavy.sh`, avoid `cpu4` and `cpu5`, and must not overlap a measurement.
 - macOS counters and pinning are not blockers, because `debian` supplies both. Results from the Mac state plainly that they are
   unpinned and have no counters. `proc_pid_rusage` is not used in their place.
 - QuestDB silently accepts a bad `cairo.commit.mode`, so the harness must read back the setting in force for every comparison system
@@ -479,7 +486,9 @@ The search script and its output are kept with the raw logs, not in the reposito
   to every printed digit on both days.
 - Per-locate streams hurt timestamps. 49% of per-locate values escape to 64 bits, since a stock's gaps are far wider than the
   venue's. Even the best widths for that view, 21, 30 and 36, would cost about 29.6 on the census histograms, half again the
-  file-order figure.
+  file-order figure. So the per-locate row is of buckets tuned for the other order: at 44.476 bits it is 1.74 times the best
+  integer codec there, Stream VByte's delta at 25.488, and at 29.6 it would be about 1.16 times. Gorilla would still lose, but
+  by much less. `scripts/render_writeup.py` makes the 29.6 again from the committed census for the essay (2026-12-24).
 
 **Prices: XOR on the dollar doubles is the worst choice measured.** Add-order prices, `A` and `F`, 118,631,456 and 128,638,557 values:
 
@@ -1127,7 +1136,7 @@ The first two attempts failed, and the fixes are committed:
 **debian.**
 - The Linux build gate passed at `4302ce8`: the dev build, then ctest, 570 of 570 tests.
 - The gate had failed one test at `7ebb81b`: the `ReferenceEval` use after free described above, which exited 0 there.
-- G-1 on 12302019 passed through `~/quant-projects/bin/heavy.sh` with `taskset -c 2,6,7` (`results/roundtrip-12302019-linux.json`, now on the real store):
+- G-1 on 12302019 passed through `heavy.sh` with `taskset -c 2,6,7` (`results/roundtrip-12302019-linux.json`, now on the real store):
 
 | Run | Wall time | Peak RSS (VmHWM) |
 |---|---|---|
@@ -2602,7 +2611,7 @@ columns:
 DS-4 needs the Linux kernel file, and two runs at `bcbf873` were refused ("Decode targets under
 measure.sh"). Three more ran at `b053aff`, synced to `debian` with `debian_sync.sh`. The kernel
 code is the same as at `bcbf873`. Each was a complete `simd_kernel_bench` run of 314 cases through
-`scripts/run_bench.py` under `~/quant-projects/bin/measure.sh`, pinned to cpu4, with
+`scripts/run_bench.py` under `measure.sh`, pinned to cpu4, with
 `perf_event_paranoid` at 2, after `--verify-all` passed. The runs were spaced to find a quiet
 host. Before each one, the load was under 1 and nothing held the `measure.sh` lock. Before the
 third, cpu5 was busy 5 jiffies in 20 s.
@@ -2622,8 +2631,8 @@ into two 128-bit halves, where the Zen 3 source does not.
 
 Between attempts 2 and 3, another job pushed the load to 6.89 for about four minutes, and cpu5
 was fully busy. A check after it found nothing pinned away from cpu5. Long-running host processes,
-among them an interactive agent session, a VPN daemon and a file sync, were last scheduled on
-cpu5 and cpu4. Any of them can take the 6 jiffies of cpu5 that put a 1.1 s case over the limit.
+among them an interactive agent session, were last scheduled on cpu5 and cpu4. Any of them can take
+the 6 jiffies of cpu5 that put a 1.1 s case over the limit.
 That is an observation, not a proven cause. The rule stands. What would get a file is a case long
 enough that a stray jiffy does not count, or a host where cpu5 is reserved (TASKS).
 
@@ -2943,16 +2952,15 @@ Four `heavy.sh` jobs, as at `ea1dde4`, so a measurement can get in between. Each
 slowest target's replay and merge plus 1,800 s: about 33 minutes for the first (`fuzz_pfor`,
 90 s and 90 s) and 30 to 31 for the others, so about 2 hours 5 minutes, and the fuzz build.
 
-On `debian`, after `debian_sync.sh tick-store` exports F to `~/quant-projects/tick-store/src`
-with its `COMMIT`, in a `bash -s` heredoc that sources `~/quant-projects/.toolchain/env.sh` and
-`~/quant-projects/tick-store/env-debian.sh`, from `~/quant-projects/tick-store/src`, with
-`P=$HOME/quant-projects/tick-store`:
+On `debian`, after `debian_sync.sh tick-store` exports F to `$P/src` with its `COMMIT`, in a
+`bash -s` heredoc that sources the toolchain's environment script and `$P/env-debian.sh`, from
+`$P/src`, with `P` this project's folder on that host and `heavy.sh` called by its full path there:
 
 ```sh
-~/quant-projects/bin/heavy.sh taskset -c 2,6,7 sh -c "cmake --preset fuzz -B $P/build/fuzz \
+heavy.sh taskset -c 2,6,7 sh -c "cmake --preset fuzz -B $P/build/fuzz \
     -DFETCHCONTENT_BASE_DIR=$P/build/_deps && cmake --build $P/build/fuzz -j 3"
 mkdir -p $P/logs/g3-F
-setsid nohup ~/quant-projects/bin/heavy.sh taskset -c 2,6,7 python3 -I scripts/fuzz_g3.py \
+setsid nohup heavy.sh taskset -c 2,6,7 python3 -I scripts/fuzz_g3.py \
     --logs $P/logs/g3-F --cpus 2,6,7 --level avx2 --build $P/build/fuzz --corpus $P/corpus \
     --work $P/build/fuzz/g3 --artifacts $P/artifacts \
     fuzz_pfor fuzz_dictionary fuzz_itch_query fuzz_itch_store fuzz_run_length \
@@ -3129,11 +3137,11 @@ modes, and only `markdown` mode shows the README as the repository page does.
 
 The raw output, the renders and `prove-only-9f77e52.txt` with its logs, is kept outside the repository.
 
-### Repo layout: CLAUDE.md, docs/ and the licence
+### Repo layout: a local file, docs/ and the licence
 
 At the user's request, three changes to what the repository holds, and none to the store.
 
-- `CLAUDE.md` is no longer tracked (`eb72b71`): `git rm --cached`, and `/CLAUDE.md` in
+- A file of local settings is no longer tracked (`eb72b71`): `git rm --cached`, and a line in
   `.gitignore`. The file stays on disk, and history is not rewritten, so every commit a results
   file cites still exists. No check or test named it, and it named neither moved file.
 - `NOTES.md` and `TASKS.md` moved to `docs/` with `git mv` (`2596d04`). At `83cd39b`, 93
@@ -7589,7 +7597,7 @@ scan, cold; the list went from 249 words to 253 (R1-29). Faults added:
 now finds the new sentence. Each was shown by hand at the commit that made it, with the faults
 whose tests hold the changed phrase.
 
-**The entries no page showed, the third checks review and a recruiter's read (R1-30 to
+**The entries no page showed, the third checks review and a first-time reader's read (R1-30 to
 R1-37).** My entry check under R1-26 left two kinds of entry that marked no page. RESULTS.md's
 kernel table now marks each median that takes a disturbed case, and each column or codec figure
 from one, " (disturbed)", read from the record by case and file: `pfor_delta_two_pass` scalar 0.96
@@ -7608,7 +7616,7 @@ per stock is faster", passes, and so does G2, which ranks ArcticDB over tick-sto
 ranks QuestDB over Parquet on Q2 warm, is refused too: the rule fails safe, which I left as it is
 and `docs/checks.md` says (C3-3) (R1-31, R1-32). Four faults' expected strings named a test any
 failure of which passed them; each now expects its own failure, and I checked each fault's log
-for the other two pitch faults' strings (C3-4, R1-37). For a recruiter's read, the sentence under
+for the other two pitch faults' strings (C3-4, R1-37). For a first-time reader, the sentence under
 the table says the same claim plainly, 43 words to 42 (the prose under the table 115 to 114)
 (R1-35); "which may flatter" is "which may favour" wherever it is generated (R1-36); and the list
 stands under "## What the table leaves out" with a lead-in giving the targets above and the 32
@@ -9341,6 +9349,126 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
 - **Cached bytecode.** Python takes a cached module for its source by size and by time in whole
   seconds. A narrowed run can be shorter than that, so the prover now drops the cache before each
   run.
+
+### No order over a query's limits, on either day
+
+2026-12-24. The README says neither day has an order at or over the limits of a query, a price of
+$214,748.3648 or 2^31 shares. Such an order is a raw row of the column form, and a segment that
+holds a raw row of any kind is answered by the exact path (`src/store/itch_query.cpp`), which
+`tick_query` counts in `exact_segments`; the test `ItchQuery.SegmentsWithRawRowsTakeTheExactPath`
+shows it with shares past the limit. So 0 there over a whole day says the day has no such order. I
+fetched both days with `scripts/fetch_data.py`, which verified them, stored each with the `bench`
+build's `tick_roundtrip ingest`, and asked for the share sum, which reads every segment:
+
+```sh
+for day in 12302019 10302019; do
+    build/bench/tools/tick_roundtrip ingest data/$day.NASDAQ_ITCH50 build/$day.tsc \
+        --durability page_cache
+    echo '{"kind": "column_sum"}' | build/bench/tools/tick_query build/$day.tsc --day $day
+done
+```
+
+The answers, less the fields for time, digest and kernels:
+
+```
+"answer":[[268744780,49622539892]],"segments":65,"exact_segments":0,"blocks":37286,"bytes_decoded":80264566,"values_decoded":152004760
+"answer":[[293989079,58137651376]],"segments":71,"exact_segments":0,"blocks":41408,"bytes_decoded":86702466,"values_decoded":168776911
+```
+
+### Two ingests at once, and an ingest onto its own source
+
+2026-12-24, on the M4 Max, with the `dev` build at `8aac29a`. Two made-up days of 400,000 and 500,000
+add orders, ingested at the same moment to one store path with `--segment-records 65536`: in 12
+tries of 12 the first ingest exited 0, the second exited 2 with "cannot finish the store: container:
+commit (I/O error: rename failed with errno 2)", and `verify` refused the published store against
+either day with "bad checksum". `ingest x.itch x.itch` exited 0 and left the store at `x.itch`, whole
+and passing `verify` against a copy of the source, with the source gone. `ingest y.tsc.partial y.tsc`
+exited 0 with a store that passes in the same way, and the source gone; I did not try that one on
+Linux, where a read of a mapped file cut short raises SIGBUS. A symbolic link to the source as the
+store path is replaced by the store, and the source stays. docs/format.md states both defects.
+
+### Refusals no unit test names
+
+2026-12-24, at `8aac29a`. Each string `src/codec`, `src/itch` and `src/store` give an error as its
+field or step was searched for in `tests/unit`, and the hits that are only a comment, a system call
+or part of a longer name were set aside. The names below are left. The display texts of the error
+kinds are not in the list. For each, the coverage of the unit tests, without the real-day, grid and
+bound-seed tests, says whether its line runs, and so does that of a five-minute run of the fuzz
+target for its code, on the M4 Max from the seed files, each clean: container 24,367,829 runs,
+columns 9,119,222, ITCH store 494,650, queries 97,987, stub store 58,881,441, Gorilla timestamps
+111,810, Gorilla XOR 110,440 and Stream VByte 68,451. These runs are not the gate's. No test was added.
+
+- **Run by a unit test that does not assert the name**: `column block size` (`itch_query.cpp:286`),
+  `raw record size` (`itch_segment.cpp:574`), `store section` and `symbols section`
+  (`itch_store_reader.cpp:91`, `:100`), `create` and, for a store in a file, `add block`
+  (`itch_store_writer.cpp:60`, `:83`), `empty payload` and `manifest already there`
+  (`columns.cpp:714`, `:796`), `svb control` (`stream_vbyte.cpp:152`) and `writer already finished`
+  (`stub_store.cpp:209`).
+- **Run by no unit test, reached by a fuzz target**: `value index`, `column trailing bytes`,
+  `column block header` and `plain typed records` (`itch_query.cpp:144`, `:274`, `:281`, `:549`), all
+  by `fuzz_itch_query`.
+- **Reachable, and reached by neither**: `plain raw records` (`itch_query.cpp:571`), by a store whose
+  seek index counts a raw record in a segment its summary calls plain, and `locate run indices`
+  (`itch_store.cpp:742`), by a whole decode of a store with typed records and an empty run directory.
+  I made both stores by hand, and both were refused with that name. `locate run count` and the other
+  `locate run indices` (`itch_store.cpp:700`, `:739`) are reached only by calling
+  `check_run_directory` and `positions_from_runs` alone, as each caller in the store checks the
+  counts first; so called, both refused.
+- **Only by a failing system or a file past a limit, not tried**: `create_directories`
+  (`columns.cpp:792`), `fstat` and `mmap` (`mapped_file.cpp:43`, `:63`), `add section` for a store in
+  a file (`itch_store_writer.cpp:98`), `payload size` (`container.cpp:117`), which needs a payload
+  over 4 GiB, `file size` (`container.cpp:124`, `:154`), which needs a file near 2^64 bytes, and
+  `add block` and `add section` for a store in memory (`itch_store_writer.cpp:88`, `:103`), which pass
+  on those two.
+- **Unreachable, by reading the code, as an earlier check refuses first**: `first timestamp`
+  (`gorilla_timestamps.cpp:117`) and `first word` (`gorilla_xor.cpp:111`), since the block header
+  refuses a payload under 64 bits; `column block values` (`itch_query.cpp:331`), since a decoder that
+  succeeds gives the header's count from the whole block; `record has no row` (`itch_query.cpp:453`),
+  since a raw record of no bytes is refused as `raw length`; `record count` (`itch_segment.cpp:1056`),
+  since opening the store holds the type column's count to the summary's, as two stores made by hand
+  showed; `times without records` (`itch_segment.cpp:1182`), since the metadata refuses a maximum time
+  with no typed record; and `column encoder` (`itch_store.cpp:492`), since the values are held to the
+  column's range before. `sync policy` (`durability.cpp:126`) and `frame stop` (`stub_store.cpp:289`)
+  need a value outside their enumeration.
+
+### CI's two steps that wait on a record
+
+2026-12-24. `check-ties` and `render-check` ran in CI's `repo` job, which was red after any change to
+`src/` until hours of runs made the records again, so no branch rule could require it. They are now a
+job of their own, `records`, in the same matrix, on the same hosts and events.
+
+- **Nothing dropped.** The two jobs' lists together are the nine steps `repo` had, each once, and no
+  other job's list changed.
+- **What the split alone left.** In a scratch clone with a comment added to `src/codec/pfor.cpp`,
+  `repo` still failed, on two of `py-scripts`' tests in `test_check_sh.py` that ran the whole
+  `render-check` on this tree. `test_render_check_names_how_the_g3_file_is_tied` now runs it in a
+  checkout with the fuzzed code put back to the G-3 file's commit, and then with a file of it
+  changed, which must fail. The hosted runner's user name is tried with `--pages-only`, which checks
+  the same files and pages: with "the runner" put back in the gate file it still fails.
+- **What a change to `src/` can still ask.** The essay gives the count of source lines, so a change to
+  that count needs `WRITEUP.md` rendered again, one command, or `writeup-check` fails.
+
+### How long the tests and the full check take
+
+2026-12-24. I followed the README's "Build and test" as written on a fresh clone on the M4 Max, but
+with 4 build jobs. Fetching the tools took 2 min 28 s and the `dev` build 26 s. `ctest --preset dev`
+took 94 minutes while other work ran on the machine, tests and stores of this repository among it:
+
+```
+100% tests passed out of 904
+
+Total Test time (real) = 5618.24 sec
+```
+
+3 of the 904 skipped: the 2 `ItchRealDay` tests, as that clone had no data, and one that is for Linux
+alone.
+
+The README gave about 37 minutes for a full run of `scripts/check.sh`, from before the tests grew.
+CI run 51512330871, at `ea7e654`, is the last in which every job ran to its end. Its jobs that make
+up a full run took 19,788 s on Linux and 18,260 s on macOS, added up from their start and end times:
+`unit`, which holds `dev-test`, 5,831 and 7,791 s, the two fuzz jobs 7,529 and 3,480 s, `asan-ubsan`
+3,297 and 3,887 s, and the other four 3,131 and 3,102 s. Only `check-ties` failed, in the two `repo`
+jobs.
 
 ## Process notes
 

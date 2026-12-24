@@ -49,10 +49,12 @@ timed hours apart may have run at different clocks; what that costs was not meas
 **The comparison.** Parquet, ArcticDB and QuestDB each ran the setup the comparison fixed for it in
 advance, plus the setups a selection run on a slice kept, among them ArcticDB with a table per
 stock. The others read the day as parsed columns this project exported, 23.86 GB;
-tick-store, its ITCH file. Each query ran 30 times
+tick-store, its ITCH file. The query clocks cover different work: tick-store's stops with the rows in its query
+process's memory, QuestDB's after sending every row to Python and building an Arrow table, which Parquet and ArcticDB
+build in process; this favours tick-store against QuestDB, mostly on Q2, by an amount not measured. Each query ran 30 times
 warm, its processes proven to read nothing from storage, host swapping counted apart, and 7 times cold, proven evicted. A
 write without a flush (class A) returns when the data is in the page cache; a flushed write (class
-B), after a proven flush to the device. Each write is judged on both clocks, the total and
+B), after a proven flush to the device. Each write is judged on both clocks, total and
 engine-only. Write inputs are not alike on this day, by each write's record: tick-store's input is in memory before the clock starts, and Parquet's, ArcticDB's and QuestDB's are read from disk inside it, with 18,411,094,016 to 24,631,062,528 B read from the device inside those headline write clocks of class A and B against 250,916,864 to 274,239,488 B inside tick-store's; engine-only, the clock less reading the input and putting it in the form the system's call takes, may still hold those reads, which are counted over the whole clock, so the two-clock rule does not take the difference out. This favours tick-store.
 
 Every figure here from a results file the [figure list](docs/writeup/figures.json) names was measured
@@ -71,8 +73,7 @@ a time or stock filter reads the footer alone.
 stock locate, the day's 16-bit number for each stock, and kept in file order within each stock, so
 a single-stock query reads a range of each of the 39 columns. The `locate`
 column holds each record's position in the segment's file order: the
-permutation that puts the sorted runs back in file order, which a window across every stock must
-decode whole. Columns are cut into pieces of 16,384 values, the unit read and
+permutation, which a window across every stock must decode whole. Columns are cut into pieces of 16,384 values, the unit read and
 checked, each holding 4 codec blocks of 4,096
 values behind an 8-byte frame.
 
@@ -98,7 +99,7 @@ price in file order, 6.264 bits per stock and 5.480 bits
 per stock and side; as built, prices cost 4.606 bits. Per-stock figures here leave out
 the permutation, which the store pays 9.395 bits a record for.
 
-**Timestamps: delta, not delta-of-delta.** ITCH timestamps do not tick at regular intervals: the
+**Timestamps: delta, not delta-of-delta.** ITCH timestamps are irregular: the
 ideal code for a delta in file order is 17.147 bits, for a delta-of-delta
 18.437. PFOR delta reaches 18.757 bits, its patches saving
 8.4 bits against the same codec unpatched. I keep timestamps per stock as
@@ -110,8 +111,7 @@ column's count, stock order costs timestamps 136.5 MB, new orders' references
 62.5 MB (7.797 bits against 11.363 bits) and the permutation 315.4 MB,
 where file order, to code distances within the stock, would need 311.9 MB, at the best
 codec measured, for every message's stock; it saves prices 157.9 MB. On these columns the sort costs 44.6 MB net. Distances within the stock are a code in file order too, so the sort does not buy the
-references' 7.563 bits. The other columns were not set out this way, and the committed files hold no
-whole store in file order, so the store's net was not measured.
+references' 7.563 bits. The store's net was not measured: no committed file holds a store in file order.
 
 **Segment size.** The comparison ran 1,048,576-record segments beside the default
 4,194,304. At the default each stock's run is 4 times as long: Q2 touches
@@ -121,30 +121,33 @@ whole store in file order, so the store's net was not measured.
 decodes its segment's whole permutation; Q4's 338 rows decode
 25,558,344 values over every column read at the default against 7,104,138, so Q4 takes 207.95 ms
 against 55.81 † and Q1 296.78 against
-115.78: on the Ryzen the default loses both to the smaller segments. The default
-was picked by a rule I wrote before any layout was timed: each layout small enough on disk scores
+115.78: on the Ryzen the default loses both to the smaller segments. I picked the
+default by a rule written before any layout was timed: each layout small enough on disk scores
 a point on each of Q1 to Q5, warm and cold, on the M4, where it is within a few percent of the
 quickest, and the most points win. I did not pick again on the Ryzen.
 
 ## Codecs, and whether Gorilla lost
 
-Gorilla, the codec Facebook published for time series, was built as published, delta-of-delta for
-timestamps and XOR of successive doubles for values. It lost to plain integer codecs in size on
+I built Gorilla, the codec Facebook published for time series: delta-of-delta for timestamps, its published
+bit buckets widened and tuned on this feed in file order, and XOR of successive doubles for values. It lost to plain integer codecs in size on
 every column but the near-empty `mwcb_level`, where, with 3 values a day, it takes
 35 bytes against 39 ([codec evaluation](results/codec-eval-12302019.json)).
 
 | Column and order | Gorilla, bits per value | Gorilla over the best integer codec |
 |---|---|---|
 | Timestamps, file order | 20.404 | 1.09x |
-| Timestamps, per stock* | 44.476 | 1.74x |
+| Timestamps, per stock*, file-order buckets** | 44.476 | 1.74x |
 | Add prices, file order, dollar doubles | 54.218 | 3.554x |
 | Add prices, file order, integer-valued doubles | 22.925 | 1.503x |
 | Add prices, per stock*, integer-valued doubles | 13.265 | 2.117x |
 
 \* Without the permutation's cost.
 
+\*\* Buckets tuned per stock would take about 29.6 bits, 1.16x,
+by arithmetic on the [census](results/census-12302019.json); not built.
+
 A price with cents has a finite binary form only at .00, .25, .50 or .75, so successive dollar doubles XOR to many
-significant bits; an integer tick count stored as a double removes that. In decode time Gorilla
+significant bits; an integer-valued double avoids that. In decode time Gorilla
 takes 15.44x as long as the store's codecs on timestamps on the M4 and 3.74x on
 prices, and 7.76 and 3.35 on the Ryzen; why the timestamp ratio differs
 between the hosts was not measured.
@@ -152,20 +155,20 @@ between the hosts was not measured.
 **What the writer chooses.** Each column has a fixed codec family: PFOR (plain, delta, head delta,
 scaled), a dictionary, run-length, raw bytes, or ranked PFOR, and zstd over a piece where it saves
 bytes. zstd still shrinks 7,269 of 7,270 PFOR-coded price
-pieces, so PFOR leaves redundancy across values that a block-local code does not reach.
+pieces, so PFOR leaves redundancy that a block-local code does not reach.
 
 ## Decode: kernels and SIMD
 
 **The vector layout.** A full PFOR vector is 1,024 values at a bit width in
 16 lanes of 64-bit words, value i in lane i mod 16, so
-a row of 16 values unpacks from 16 consecutive words with a shift. Deltas
+a row unpacks from 16 consecutive words with a shift. Deltas
 stay in value order, so the inverse delta is a prefix sum across each row's lanes.
 
 **Which kernels the store calls.** On every instruction set the decoder calls the interleaved and
 linear unpacks, the frame-of-reference add and the two-pass delta. On AVX2 it also fuses unpack,
 base and prefix sum for a full delta vector with no exceptions; on NEON and scalar that fused
-kernel is benchmarked, never called. The narrow fused unpack, Stream VByte and the
-delta-of-delta reconstruct are benchmark-only too.
+kernel is benchmarked, never called, like the narrow fused unpack, Stream VByte and the
+delta-of-delta reconstruct everywhere.
 
 **What SIMD bought.** On the M4, NEON over scalar, medians over widths: linear unpack
 5.68x, two-pass delta 1.80x, fused delta
@@ -174,10 +177,10 @@ delta-of-delta reconstruct are benchmark-only too.
 1.24x, two-pass delta 1.25x † and fused 1.35x † on the Ryzen.
 
 **What SIMD changes end to end.** The same binary at AVX2 on the Ryzen, against itself capped to scalar,
-changes the warm engine median by -2.3%, -3.6%, -4.3%,
--3.7% and -7.3% on Q1 to Q5, a negative change being time saved. A
+changes warm engine medians by -2.3%, -3.6%, -4.3%,
+-3.7% and -7.3% on Q1 to Q5, negative being time saved. A
 query's own runs range 2.7% to 13.7% of their
-median, so on whole queries SIMD's effect is inside or near the run-to-run spread
+median, so SIMD's effect is inside or near that spread
 ([counters run](results/diag/counters-simd-12302019-ede0176b10bb.json) ‡: a diagnostic summary no separate validator re-reads). SIMD cost 1,870 lines of kernels and dispatch, 6.6% of the
 28,526 source lines.
 
@@ -204,8 +207,8 @@ instructions and 0.403 mispredicts per price, the store's price column
 
 On the M4, in a run of tick-store alone, the writer's peak resident set, which counts the mapped
 source file, is 9,479 MB at segments of 4,194,304 records and 8,579 MB at
-1,048,576; in the round trip's write, at the first, its peak memory footprint, the memory it
-owns, is 1,229 MB, with none recorded at the second. On the Ryzen, tick-store's query process (`tick_query`) peaks at
+1,048,576; in the round trip's write, at the first, the memory it owns
+peaks at 1,229 MB. On the Ryzen the query process, `tick_query`, peaks at
 472.0 MB resident, mapped store pages included. QuestDB's day store, 22.90 GB, is larger than
 the Ryzen's 15.33 GiB of memory, so warm queries run a single system at a time.
 
@@ -232,7 +235,7 @@ dictionary encoding 6.8%, sorting 4.8%, parsing 2.7%
 and zstd 1.2% ([writer profile](results/diag/writer-profile-12302019-ede0176b10bb.json) ‡). If the others' engine-only clocks hold disk reads, they
 overstate their engines' work.
 
-**Queries.** ArcticDB with a table per stock takes 10.2 s † on Q1. Q5, the day's sum of a shares column, decodes 152,004,760 values at
+**Queries.** ArcticDB with a table per stock takes 10.2 s † on Q1. Q5 decodes 152,004,760 values at
 6.0 ns each; of its sampled cycles, dictionary decoding takes 30.5%,
 the C library 20.6% and the unpack kernels 13.7%
 ([query profile](results/diag/query-profile-12302019-ede0176b10bb.json) ‡).
@@ -244,9 +247,8 @@ distances in the day's orders; 1,048,576-record segments; NEON's fused delta; an
 per-stock minute aggregate (Q3), a sum over dictionary counts that would skip Q5's decode, a time
 index inside a run that would let Q1 and Q4 skip the permutation, and a second writer thread.
 
-A store is a single file holding a single day, written under a temporary name and published by
-rename, so a crash leaves the old file or none ([format.md](docs/format.md)); it takes no appends
-and captures no live feed.
+A store is a single day's file, published by rename, so a crash leaves the old file
+or none ([format.md](docs/format.md)); it takes no appends and no live feed.
 
 ## Targets that held
 
@@ -266,10 +268,10 @@ names systems timed while the host swapped memory.
 |---|---|---|---|---|---|
 | Timestamps, store as built | ≤ 20 bits (KX case study, NYSE quotes) | 22.819 bits; per stock, codec alone, 25.488 bits | 2.82; 5.49 bits | missed in part | File order: 18.757 bits |
 | Add prices, file order | ≤ 7.9 bits (ALP paper, stock doubles) | 15.254 bits | 7.35 bits | missed in part | Per stock met |
-| Gorilla's bits over the integer codec's, file order | ≥ 1.53x (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: 1.237x to 1.511x | 0.019 to 0.293 | missed in part | Not measured |
+| Gorilla's bits over the integer codec's, file order | ≥ 1.53x (2025 paper, Indian stocks) | add, replace, execution and trade prices, best Gorilla: 1.237x to 1.511x | 0.019 to 0.293 | missed in part | Cause unmeasured |
 | References, store as built | ≤ 11.2 bits (KX case study) | new orders' own references 11.363 bits; imports 25.943 bits | 0.16; 14.74 bits | missed in part | New orders: 7.797 bits in file order; imports are full references |
-| Shares | ≤ 3.8 bits (KX case study) | executions, trades, imbalances 3.907 to 7.758; store, adds 4.165 bits, reductions 7.284 bits | 0.11 to 3.96 bits | missed in part | Not measured |
-| Gorilla decode, M4 | ≤ 2.12 ns (mailing-list post, smooth synthetic values) | 8.897 ns | 4.20x | missed | Not measured |
+| Shares | ≤ 3.8 bits (KX case study) | executions, trades, imbalances 3.907 to 7.758; store, adds 4.165 bits, reductions 7.284 bits | 0.11 to 3.96 bits | missed in part | Cause unmeasured |
+| Gorilla decode, M4 | ≤ 2.12 ns (mailing-list post, smooth synthetic values) | 8.897 ns | 4.20x | missed | Cause unmeasured |
 | Gorilla decode in L1 | ≤ 21.3 cycles (ALP paper, Intel Ice Lake) | 60.66 cycles | 2.85x | missed | 198.40 instructions a value |
 | Delta decode, M4 | ≥ 3.6 G values/s (FastLanes, Apple M1) | 3.40 G values/s | 5.6% | missed | 7 of 65 widths reach it |
 | Delta decode | ≤ 0.377 cycles (FastLanes, Zen 3 server) | 2.709 cycles | 7.18x | missed; a remote login during one of the 65 cases behind its median | 5.46 instructions a value |
@@ -302,12 +304,12 @@ AddressSanitizer and UndefinedBehaviorSanitizer: 13 of
 Ryzen, the shortest run 1,801 s ([fuzz results](results/fuzz-g3-8616263b7561.json)). The fuzzing target is
 met; a backup run and two remote logins during its bound-seed gate, which could only have slowed them; three remote logins during its timed fuzzing runs, which could only have slowed them.
 
-The bound-seed gate checks fixed inputs, pass or fail. A login or a backup can take
+A login or a backup can take
 executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 
 The README gives the checks and faults; the record covers 98 of
-820, 0 on part of a step, not all.
+820, 0 by running only part of a step.
 
 ## Limits
 

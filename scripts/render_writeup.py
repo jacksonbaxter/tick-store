@@ -80,8 +80,10 @@ tree of its own.
 
 import argparse
 import ast
+import collections
 import glob
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -173,6 +175,9 @@ PRINTABLE_ASCII = re.compile(r"[!-~]")
 # rises to 4,060, no further.
 WORDS_AT_LEAST = 2500
 WORDS_AT_MOST = 4060
+# The bucket widths least_dod_bits tries, as docs/NOTES.md's search did, and Gorilla's escape.
+DOD_WIDTHS = range(2, 45)
+DOD_ESCAPE_BITS = 64
 # What the essay calls each host, so a figure read on one is never described as the other's.
 HOST_WORDS = {"Linux": "Ryzen", "macOS": "M4"}
 # The values a comparison of text may name: verdict words of render_results.py and the prover.
@@ -829,7 +834,7 @@ SHARED_FORMS = ("path", "case", "cases_median", "best", "codec", "store_bits", "
 # The figure list's own forms that read the entry's results file.
 DOCUMENT_FORMS = ("codec_columns", "codec_column", "least", "items", "where", "count",
                   "count_cases", "flagged_queries", "target_values", "flagged",
-                  "method_input_note")
+                  "method_input_note", "least_dod_bits")
 # Forms that read the tree, the code or the targets, not a results file.
 TREE_FORMS = ("bar", "constant", "lines", "count_matches", "prover", "verdict_is",
               "not_counted")
@@ -980,6 +985,28 @@ def exact_codecs(column, expression):
             if codec.get("family") == expression.get("family", codec.get("family"))
             and codec.get("family") != expression.get("not_family")
             and codec.get("exact") is True]
+
+
+def least_dod_bits(histogram, name):
+    """The fewest bits a value that Gorilla's delta-of-delta code needs on a census histogram, over
+    every three bucket widths of 2 to 44 bits: 1 bit for a zero, else 2, 3 or 4 control bits and
+    the narrowest width that holds the value in two's complement, or the 64-bit escape. A bin 2^k
+    counts magnitudes from 2^k to below 2^(k + 1), which need k + 2 bits. Arithmetic, not a
+    measured stream: block headers and each block's whole first value are not in it."""
+    needing = collections.Counter()
+    for sign in ("positive", "negative"):
+        for power, count in walk(histogram, [sign]).items():
+            needing[int(power.removeprefix("2^")) + 2] += count
+    zeros, values = walk(histogram, ["zero"]), walk(histogram, ["values"])
+    if not values or zeros + sum(needing.values()) != values:
+        raise Refused(f"{name}: the histogram's bins do not add up to its {values} values")
+    held = list(itertools.accumulate(needing[bits] for bits in range(DOD_ESCAPE_BITS + 1)))
+    if held[-1] + zeros != values:
+        raise Refused(f"{name}: the histogram has a value wider than {DOD_ESCAPE_BITS} bits")
+    least = min((2 + a) * held[a] + (3 + b) * (held[b] - held[a]) + (4 + c) * (held[c] - held[b])
+                + (4 + DOD_ESCAPE_BITS) * (held[-1] - held[c])
+                for a, b, c in itertools.combinations(DOD_WIDTHS, 3))
+    return (zeros + least) / values
 
 
 def listed_faults(text, name):
@@ -1338,6 +1365,8 @@ def evaluate(expression, context):
             raise Refused(f"{name}: no one codec {expression['codec']!r} on "
                           f"{expression['column']!r}")
         return walk(codecs[0], expression["field"])
+    if "least_dod_bits" in expression:
+        return least_dod_bits(walk(document, expression["least_dod_bits"]), name)
     if "items" in expression:
         found = walk(document, expression["items"])
         if not isinstance(found, list) or not found:
@@ -1844,11 +1873,13 @@ def flag_phase(read):
     return ["queries", read.get("query"), read.get("kind")]
 
 
-# Forms that read the code, the targets, the flag words or a results file's codec and size
-# fields: none is a timed phase a disturbance record or a swap record can flag (review C4-1).
+# Forms that read the code, the targets, the flag words or a results file's codec, size
+# and census fields: none is a timed phase a disturbance record or a swap record can flag
+# (review C4-1).
 NO_PHASE_FORMS = ("bar", "constant", "lines", "count_matches", "prover", "verdict_is",
                   "not_counted", "method_input_note", "flagged", "flagged_queries",
-                  "codec_columns", "codec_column", "least", "codec", "best", "store_bits")
+                  "codec_columns", "codec_column", "least", "codec", "best", "store_bits",
+                  "least_dod_bits")
 # Forms read through: a figure built by one rests on everything its items and filters read.
 READ_THROUGH = ("sub", "add", "mul", "div", "sum", "log2", "pow2", "min", "max", "median",
                 "each", "all", "any", "above", "below", "is", "concat", "prefix", "not")

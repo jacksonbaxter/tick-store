@@ -164,7 +164,7 @@
   {"id": "CR-1", "host": "any", "target": {"at_least": 2.3415}, "digits": 4, "unit": "",
    "parts": [{"label": "12302019", "file": "results/store-size-12302019.json", "value": {"path": ["ratio"]}}]},
   {"id": "CR-2", "host": "Linux", "pitch": [{"words": "the least disk"}],
-   "target_text": "smaller than each system's smallest variant, class B, full day",
+   "target_text": "smaller than each system's smallest variant, class B, full day; the form QuestDB converts its day to after the queries is smaller than its variant here ([Comparison](#comparison))",
    "digits": 0, "unit": " B",
    "parts": [
     {"label": "against Parquet", "file": "results/compare/Linux-12302019-full-*.json",
