@@ -307,7 +307,7 @@ executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 
 The README gives the checks and faults; the record covers 98 of
-820, 0 on part of a step, not all.
+820, 0 by running only part of a step.
 
 ## Limits
 
