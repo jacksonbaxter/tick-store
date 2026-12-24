@@ -9393,8 +9393,8 @@ or part of a longer name were set aside. The names below are left. The display t
 kinds are not in the list. For each, the coverage of the unit tests, without the real-day, grid and
 bound-seed tests, says whether its line runs, and so does that of a five-minute run of the fuzz
 target for its code, on the M4 Max from the seed files, each clean: container 24,367,829 runs,
-columns 9,119,222, ITCH store 494,650, queries 97,987, stub store 58,881,441 and Gorilla timestamps
-111,810. These runs are not the gate's. No test was added.
+columns 9,119,222, ITCH store 494,650, queries 97,987, stub store 58,881,441, Gorilla timestamps
+111,810, Gorilla XOR 110,440 and Stream VByte 68,451. These runs are not the gate's. No test was added.
 
 - **Run by a unit test that does not assert the name**: `column block size` (`itch_query.cpp:286`),
   `raw record size` (`itch_segment.cpp:574`), `store section` and `symbols section`
