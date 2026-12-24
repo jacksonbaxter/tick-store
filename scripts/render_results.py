@@ -4600,12 +4600,21 @@ def render_proofs(path, prover=None):
     runs = f"{len(entries)} run{'s' if len(entries) != 1 else ''}"
     text = (f"`{PROOFS_FILE.as_posix()}` holds {runs}, made at source commit `{commit[:7]}`"
             f"{where}: {', and '.join(parts)}.")
-    narrowed = sum(1 for entry in entries if entry.get("narrowed_to"))
+    partial = [entry for entry in entries if entry.get("whole_step") is False]
+    narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
+    if partial:
+        text += (f" {counted_with(len(partial), 'run')} of these "
+                 f"{'was' if len(partial) == 1 else 'were'} of part of a step, not the whole.")
     if narrowed:
         text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "
                  "holds the test the fault names, clean and then faulted, not the whole "
                  "`py-scripts` step, which ran whole on the clean tree once in each job that did "
                  "so.")
+    filtered = len(partial) - narrowed
+    if filtered:
+        text += (f" {counted_with(filtered, 'fault')} of these ran only the tests or source files "
+                 f"that {'its' if filtered == 1 else 'their'} `arguments` "
+                 f"{'names' if filtered == 1 else 'name'}, clean and then faulted.")
     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
     if local:
         text += (f" {counted_with(local, 'run')} of these "

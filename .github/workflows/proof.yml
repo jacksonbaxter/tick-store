@@ -1,9 +1,10 @@
 # The fault proof of scripts/prove_checks.py, in parallel jobs. It takes hours, so it starts only
 # by hand, never on a push:
 #
-#     gh workflow run proof.yml --ref <branch>                  the Linux shards
-#     gh workflow run proof.yml --ref <branch> -f host=macos    the arm64 shard, on its own
-#     gh workflow run proof.yml --ref <branch> -f only=<fault id>,<fault id> -f host=all
+#     gh workflow run proof.yml --ref <branch>                  the Linux faults outside py-scripts
+#     gh workflow run proof.yml --ref <branch> -f part=scripts  the faults of py-scripts
+#     gh workflow run proof.yml --ref <branch> -f part=macos    the arm64 shard
+#     gh workflow run proof.yml --ref <branch> -f only=<fault id>,<fault id> -f part=all
 #
 # The proof does not wait on GitHub's macOS runners, which are sometimes not to be had: the arm64
 # shard is a run of its own, or runs on a local Mac, and its record is joined with the Linux one.
@@ -26,23 +27,23 @@ on:
         description: Fault ids, comma-separated. Empty for every fault but the one left for last.
         type: string
         default: ""
-      host:
-        description: Whose shards to run. The macOS one can run on a local Mac in its place.
+      part:
+        description: Which shards to run. The macOS one can run on a local Mac in its place.
         type: choice
-        options: [linux, macos, all]
+        options: [linux, scripts, macos, all]
         default: linux
 
 permissions:
   contents: read
 
 concurrency:
-  # The host is in it, so a macOS run that never gets a runner holds up no Linux one.
-  group: proof-${{ github.ref }}-${{ inputs.host }}
+  # The part is in it, so a macOS run that never gets a runner holds up no Linux one.
+  group: proof-${{ github.ref }}-${{ inputs.part }}
   cancel-in-progress: false
 
 env:
   ONLY: ${{ inputs.only }}
-  HOST: ${{ inputs.host != 'all' && inputs.host || '' }}
+  PART: ${{ inputs.part != 'all' && inputs.part || '' }}
 
 jobs:
   plan:
@@ -63,7 +64,7 @@ jobs:
       - name: Split the faults
         id: split
         run: |
-          matrix=$(python -I scripts/proof_shards.py plan --only "$ONLY" ${HOST:+--host "$HOST"})
+          matrix=$(python -I scripts/proof_shards.py plan --only "$ONLY" ${PART:+--part "$PART"})
           echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
 
   shard:
@@ -154,12 +155,12 @@ jobs:
       - name: Join the shards' records
         run: |
           python -I scripts/proof_shards.py join build/shards/*.json --only "$ONLY" \
-            ${HOST:+--host "$HOST"} --output build/joined/check-proofs.json
+            ${PART:+--part "$PART"} --output build/joined/check-proofs.json
 
       - name: Keep the joined record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: check-proofs-${{ inputs.only == '' && inputs.host || 'of-some-faults' }}
+          name: check-proofs-${{ inputs.only == '' && inputs.part || 'of-some-faults' }}
           path: build/joined/check-proofs.json
           if-no-files-found: error
           overwrite: true

@@ -1,13 +1,13 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index c35746b..84f91c0 100644
+index 404e0de..22273e7 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -143,7 +143,7 @@ def split(faults):
+@@ -158,7 +158,7 @@ def split(faults):
              bins = fill(mine, count)
              if max(shard["seconds"] for shard in bins) <= limit:
                  break
 -        for number, shard in enumerate(bins, 1):
 +        for number, shard in enumerate(bins[1:] or bins, 1):
              if shard["faults"]:
-                 shards[f"{host}-{number:02}"] = sorted(shard["faults"], key=order.get)
+                 shards[f"{part}-{number:02}"] = sorted(shard["faults"], key=order.get)
      return shards

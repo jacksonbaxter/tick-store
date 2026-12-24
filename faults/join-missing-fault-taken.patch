@@ -1,13 +1,13 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 94aafaa..8bfcfe9 100644
+index 404e0de..24fe412 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -274,7 +274,7 @@ def join(records, chosen, key, fingerprints):
+@@ -318,7 +318,7 @@ def join(records, chosen, key, fingerprints, head):
                           entry_problems(entry, fault, fingerprints[fault.id], clean_places,
                                          planned.get(fault.id))]
      missing = [fault.id for fault in chosen if fault.id not in entries]
 -    if missing:
 +    if missing and not entries:
          problems.append(f"{len(missing)} faults have no entry: {', '.join(missing)}")
-     # The faults, the prover and the pages are outside the content key, and the whole step reads
-     # them. A fault left for last comes after the commit of the record itself.
+     commits = {str(entry.get("commit")) for entry in entries.values()}
+     problems += commit_problems(commits, head, any(fault not in planned for fault in entries))

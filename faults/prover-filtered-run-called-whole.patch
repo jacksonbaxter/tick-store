@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 8366a03..3e881f2 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -119,7 +119,7 @@ LEFT_FOR_LAST = ("ties-measured-code-changed",)
+ # The steps --test-jobs is for.
+ CTEST_STEPS = ("dev-test", "asan-test", "tsan-test")
+ # check.sh's options that leave part of a step unrun.
+-NARROWING_OPTIONS = {"--py-files", "--test-regex", "--tidy-files"}
++NARROWING_OPTIONS = {"--py-files", "--test-regex"}
+ 
+ 
+ def edit_json(path, change):

@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 8366a03..81abb93 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4314,7 +4314,7 @@ def made_here(compiler, shard):
+ def record_of(key, commit, entries, clean_runs):
+     """The record as it is written, its statement worded for what it holds."""
+     ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]
+-    partial = [entry for entry in ordered if entry.get("whole_step") is False]
++    partial = [entry for entry in ordered if entry.get("narrowed_to")]
+     narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
+     statement = ("Each fault ran in a throwaway clone. Baseline passed, the fault applied, the "
+                  "same step failed with this exit code and string, the fault reverted.")

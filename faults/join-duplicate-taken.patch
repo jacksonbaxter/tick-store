@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 94aafaa..11d6c0c 100644
+index 404e0de..89fedc6 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -266,9 +266,6 @@ def join(records, chosen, key, fingerprints):
+@@ -310,9 +310,6 @@ def join(records, chosen, key, fingerprints, head):
              if fault is None:
                  problems.append(f"{name}: {entry.get('fault_id')!r} is not a fault asked for")
                  continue

@@ -1,8 +1,8 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index fc49fc2..04a1164 100644
+index 8366a03..8e590aa 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4258,7 +4258,7 @@ def made_here(compiler, shard):
+@@ -4308,7 +4308,7 @@ def made_here(compiler, shard):
      in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
      return {"commit": git_in(REPO_ROOT, "rev-parse", "HEAD")[:12],
              "platform": f"{platform.system()} {platform.machine()}", "compiler": compiler,

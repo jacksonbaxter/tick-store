@@ -570,6 +570,8 @@ class Narrowing(unittest.TestCase):
                                      narrowed_to=THIS_FILE, may_narrow=True)
         self.assertEqual(given, [("--py-files", THIS_FILE)] * 2)
         self.assertEqual((entry["verdict"], entry["narrowed_to"]), ("PROVEN", THIS_FILE))
+        self.assertEqual((entry["arguments"], entry["whole_step"]),
+                         (["--py-files", THIS_FILE], False))
         entry, given = self.run_with(NARROWED, run_of(0, "PASS", 0, ""), failed)
         self.assertEqual((given, entry["narrowed_to"]), ([(), ()], None))
 
@@ -668,14 +670,30 @@ class Narrowing(unittest.TestCase):
                 self.assertEqual({entry["ci_run"] for entry in record["faults"]}, {None})
 
     def test_the_record_says_how_many_did_not_run_the_whole_step(self):
-        entries = {NARROWED.id: {"fault_id": NARROWED.id, "narrowed_to": THIS_FILE},
-                   FAULT.id: {"fault_id": FAULT.id, "narrowed_to": None}}
-        with unittest.mock.patch.object(prove, "FAULTS", (FAULT, NARROWED)):
-            said = prove.record_of("key", "commit", entries, [])["statement"]
-            self.assertIn("1 of these 2 runs did not run the whole step", said)
+        # Counted from the entries the prover makes, one of each kind.
+        filtered = [dataclasses.replace(FAULT, id=f"filtered{option}", arguments=(option, "One"))
+                    for option in ("--test-regex", "--tidy-files")]
+        faults, entries = (FAULT, NARROWED, *filtered), {}
+        for fault in faults:
+            only = THIS_FILE if fault is NARROWED else None
+            entry, given = self.run_with(fault, run_of(0, "PASS", 0, ""), run_of(1, "FAIL", 1, ""),
+                                         narrowed_to=only, may_narrow=True)
+            self.assertEqual(given, [tuple(entry["arguments"])] * 2)
+            self.assertIs(entry["whole_step"], fault is FAULT, fault.id)
+            entries[fault.id] = entry
+
+        def said():
+            return prove.record_of("key", "commit", entries, [])["statement"]
+        with unittest.mock.patch.object(prove, "FAULTS", faults):
+            self.assertIn("3 of these 4 runs did not run the whole step, clean or faulted", said())
+            self.assertIn("In 1 of them both runs were of the one py-scripts test file", said())
+            self.assertIn("In 2 of them both runs were of the tests or source files alone", said())
             del entries[NARROWED.id]
-            said = prove.record_of("key", "commit", entries, [])["statement"]
-            self.assertNotIn("whole step", said)
+            self.assertIn("2 of these 3 runs did not run the whole step, clean or faulted", said())
+            self.assertNotIn("py-scripts", said())
+            for fault in filtered:
+                del entries[fault.id]
+            self.assertNotIn("the whole step", said())
 
     def test_the_record_says_where_tests_ran_at_once(self):
         entries = {FAULT.id: {"fault_id": FAULT.id, "test_jobs": 4},

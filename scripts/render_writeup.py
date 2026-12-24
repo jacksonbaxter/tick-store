@@ -1010,7 +1010,7 @@ def listed_faults(text, name):
 def prover(spec, context):
     """What the prover's record says of the faults the prover lists: "listed", the faults with
     no control; "covered", those the record holds; "proven", those it holds as PROVEN;
-    "narrowed", those it holds that ran one test file, not the whole step; and
+    "narrowed", those it holds that ran part of their step, not the whole; and
     "controls_passed", whether every control it holds went unnoticed, as a control must."""
     faults, controls = listed_faults(source_text(context, spec["source"]), context.name)
     document = context.need_document("prover")
@@ -1026,9 +1026,9 @@ def prover(spec, context):
     if wanted == "proven":
         return sum(1 for fault in faults if entries.get(fault) == "PROVEN")
     if wanted == "narrowed":
-        on_one_file = {item.get("fault_id") for item in walk(document, ["faults"])
-                       if isinstance(item, dict) and item.get("narrowed_to")}
-        return sum(1 for fault in faults if fault in on_one_file)
+        on_part = {item.get("fault_id") for item in walk(document, ["faults"])
+                   if isinstance(item, dict) and item.get("whole_step") is False}
+        return sum(1 for fault in faults if fault in on_part)
     if wanted == "controls_passed":
         held = [entries[control] for control in controls if control in entries]
         if not held:

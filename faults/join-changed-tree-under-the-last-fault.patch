@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 404e0de..e5137af 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -280,7 +280,7 @@ def commit_problems(commits, head, record_committed):
+             problems.append(f"entries made at commit {commit}, which cannot be compared with HEAD: "
+                             f"{error}")
+             continue
+-        if other:
++        if other & {"scripts/prove_checks.py"}:
+             problems.append(f"entries made at commit {commit}, and HEAD, {head}, differs from it "
+                             f"in more than the record's own files: {', '.join(sorted(other))}")
+     return problems

@@ -328,10 +328,13 @@ only by hand, uses no secret, and has read permission alone, so it changes nothi
 result is an artifact. `scripts/proof_shards.py` splits the listed faults into shards, a function
 of the fault list and a table of rough times, so every job works out the same split.
 
-The six faults in sources only an arm64 build compiles are a shard of their own, `macos-01`, and
-the rest are Linux shards. The proof does not depend on GitHub's macOS runners, which are sometimes
-not to be had: by default the workflow runs the Linux shards alone, and `macos-01` is a run of its
-own, started again by itself if it must be, or runs on a local Mac. An entry made on a local
+The proof has three parts, which can run one after another: the six faults in sources only an arm64
+build compiles are a shard of their own, `macos-01`; the Linux faults outside `py-scripts` are the
+shards `linux-NN`; and those of `py-scripts` are `scripts-NN`. A part's shards are the same whether
+it is planned alone or with the others, so runs of the parts at one commit join into one record. A
+fault that is not proven stops the proof at its part, and what puts it right is a new commit, at
+which every part is made again. The proof does not depend on GitHub's macOS runners, which are
+sometimes not to be had: `macos-01` can also run on a local Mac. An entry made on a local
 machine has a null `ci_run`, and the statement and the README's paragraph count such entries. The
 joiner takes them as it takes any other, only at this tree's content key and commit and with the
 faults' fingerprints as they are now. `ci_run` is the prover's own report of what its environment
@@ -347,14 +350,21 @@ process of its own, puts each one's output in its log, and exits 1 when any fail
 not show is the whole step run with that fault applied. It assumes that no other test file changes
 what this one does; the whole step's clean run, which every shard makes before it narrows
 anything, shows only that the files pass together on the clean tree. A fault whose text names no
-one test runs the whole step, as does every fault of another step.
+one test runs the whole step.
 
-Each entry of the record says which it was, in `narrowed_to`: the file, or null for the whole
-step. It also names its own commit, platform, compiler, GitHub Actions run, null for one made outside
-CI, and shard. `whole_step_clean` lists the whole step's clean runs, and `statement` counts the
-narrowed entries. Each fault keeps a clean run of its own: one shared by a shard's faults would
-show less, since a test that fails now and then, or a machine that changes during the job, is
-seen by a run beside each fault and not by one at the start.
+Other steps' faults run the whole step too, but for those whose own arguments narrow it: to the
+tests `--test-regex` picks, or the source files `--tidy-files` names. Their clean run and their
+faulted one are both of that part alone, and nothing in the record shows their whole step passing.
+The fuzz faults run each target for 45 s from its seeds, longer than `check.sh`'s own 20 s.
+
+Each entry of the record says what it ran: `narrowed_to` is the file or null, `arguments` is what
+`check.sh` was given for both runs, `fault_arguments` what the faulted run alone was given besides,
+and `whole_step` is false where the arguments leave part of the step unrun. It also names its own
+commit, platform, compiler, GitHub Actions run, null for one made outside CI, and shard.
+`whole_step_clean` lists the whole step's clean runs, and `statement` counts the entries whose
+`whole_step` is false, of each kind. Each fault keeps a clean run of its own: one shared by a
+shard's faults would show less, since a test that fails now and then, or a machine that changes
+during the job, is seen by a run beside each fault and not by one at the start.
 
 **A string the clean run printed proves nothing.** ctest names the tests that pass as well as
 those that fail, so a fault that expects a bare test name could be PROVEN by another test's
@@ -372,28 +382,34 @@ is not the build the step checks, whose assertions and undefined behaviour diffe
 in another job is on another machine than the fault it stands beside.
 
 The joiner judges each entry again from its fields. It refuses records of different content keys,
-entries of different commits, an entry whose fingerprint, description, check or expected result is
-not the fault's now, a fault that is unproven, in two places or missing, an entry made in another
-shard or on another platform than the split gives its fault, a `ci_run` that is neither a run id
-nor null, an entry not narrowed as its fault is, and a narrowed one with no clean run of the whole
-step from its own shard and commit; then it writes nothing. The commit has to match because the
-whole step reads the faults, the prover and the pages, which the content key leaves out. `ties-measured-code-changed` is the one fault a joined record may lack, and the
+entries of another commit than HEAD, an entry whose fingerprint, description, check or expected
+result is not the fault's now, a fault that is unproven, in two places or missing, an entry made in
+another shard or on another platform than the split gives its fault, a `ci_run` that is neither a
+run id nor null, an entry not narrowed as its fault is or that says otherwise of what it ran, and a
+narrowed one with no clean run of the whole step from its own shard and commit; then it writes
+nothing. The commit has to match because the whole step reads the faults, the prover and the pages,
+which the content key leaves out: entries that agree with one another at an older commit say nothing
+of HEAD's own steps. Once the last fault is in, the rest may be of an earlier commit, if only
+`README.md`, `WRITEUP.md` and the record have changed since.
+
+`ties-measured-code-changed` is the one fault a joined record may lack, and the
 record names it in `left_for_last`: its step, `check-ties`, passes only on a tree whose committed
 record is of the tree's key. So the full proof takes these steps:
 
 ```sh
-gh workflow run proof.yml --ref <branch>
-gh run download <run id> -n check-proofs-linux -D build/linux
-
-# The arm64 shard on a local Mac, at the same commit, with the toolchain in the environment:
+# All at one commit. First the arm64 shard on a local Mac, with the toolchain in the environment:
 scripts/check.sh --only clang-tidy --tidy-files src/itch/frame.cpp  # fetches the pinned sources
 python3 -I scripts/proof_shards.py run macos-01 --record build/arm64/check-proofs.json
-# or on GitHub, as a run of its own:
-gh workflow run proof.yml --ref <branch> -f host=macos
-gh run download <run id> -n check-proofs-macos -D build/arm64
+# or on GitHub, with -f part=macos, as check-proofs-macos.
 
-python3 -I scripts/proof_shards.py join build/linux/check-proofs.json \
-    build/arm64/check-proofs.json --output results/check-proofs.json
+# Then the Linux faults outside py-scripts, and those of py-scripts once the first are proven:
+gh workflow run proof.yml --ref <branch>
+gh run download <run id> -n check-proofs-linux -D build/linux
+gh workflow run proof.yml --ref <branch> -f part=scripts
+gh run download <run id> -n check-proofs-scripts -D build/scripts
+
+python3 -I scripts/proof_shards.py join build/arm64/check-proofs.json \
+    build/linux/check-proofs.json build/scripts/check-proofs.json --output results/check-proofs.json
 python3 -I scripts/render_results.py && python3 -I scripts/render_writeup.py
 git add README.md WRITEUP.md results/check-proofs.json && git commit
 python3 -I scripts/prove_checks.py --only ties-measured-code-changed

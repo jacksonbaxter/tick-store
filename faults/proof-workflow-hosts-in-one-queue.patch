@@ -1,12 +1,12 @@
 diff --git a/.github/workflows/proof.yml b/.github/workflows/proof.yml
-index 9aa3ce5..e0e466d 100644
+index be89ff5..ce0c0f8 100644
 --- a/.github/workflows/proof.yml
 +++ b/.github/workflows/proof.yml
-@@ -37,7 +37,7 @@ permissions:
+@@ -38,7 +38,7 @@ permissions:
  
  concurrency:
-   # The host is in it, so a macOS run that never gets a runner holds up no Linux one.
--  group: proof-${{ github.ref }}-${{ inputs.host }}
+   # The part is in it, so a macOS run that never gets a runner holds up no Linux one.
+-  group: proof-${{ github.ref }}-${{ inputs.part }}
 +  group: proof-${{ github.ref }}
    cancel-in-progress: false
  

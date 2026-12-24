@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index ba30ea6..1fae6b8 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4611,7 +4611,7 @@ def render_proofs(path, prover=None):
+                  "`py-scripts` step, which ran whole on the clean tree once in each job that did "
+                  "so.")
+     filtered = len(partial) - narrowed
+-    if filtered:
++    if filtered == len(entries):
+         text += (f" {counted_with(filtered, 'fault')} of these ran only the tests or source files "
+                  f"that {'its' if filtered == 1 else 'their'} `arguments` "
+                  f"{'names' if filtered == 1 else 'name'}, clean and then faulted.")

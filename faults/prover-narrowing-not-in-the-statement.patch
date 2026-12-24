@@ -1,13 +1,13 @@
 diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
-index 9953333..bca8520 100644
+index 8366a03..699a7f1 100644
 --- a/scripts/prove_checks.py
 +++ b/scripts/prove_checks.py
-@@ -4181,7 +4181,7 @@ def record_of(key, commit, entries, clean_runs):
-     narrowed = sum(1 for entry in ordered if entry.get("narrowed_to"))
+@@ -4318,7 +4318,7 @@ def record_of(key, commit, entries, clean_runs):
+     narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
      statement = ("Each fault ran in a throwaway clone. Baseline passed, the fault applied, the "
                   "same step failed with this exit code and string, the fault reverted.")
--    if narrowed:
-+    if narrowed == len(ordered):
-         statement += (f" {narrowed} of these {len(ordered)} runs did not run the whole step: for "
-                       f"them the baseline and the faulted run were both of the one {NARROWED_STEP} "
-                       "test file narrowed_to names. The whole step passed on the clean tree once "
+-    if partial:
++    if len(partial) == len(ordered):
+         statement += (f" {len(partial)} of these {len(ordered)} runs did not run the whole step, "
+                       "clean or faulted: their whole_step is false.")
+     if narrowed:

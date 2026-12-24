@@ -307,7 +307,7 @@ executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 
 The README gives the checks and faults; the record covers {{proofs_covered}} of
-{{proofs_listed}}, {{proofs_narrowed}} on a test file, not the whole step.
+{{proofs_listed}}, {{proofs_narrowed}} on part of a step, not all.
 
 ## Limits
 

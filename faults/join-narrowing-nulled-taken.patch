@@ -1,8 +1,8 @@
 diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
-index 94aafaa..6919d11 100644
+index 404e0de..9c45258 100644
 --- a/scripts/proof_shards.py
 +++ b/scripts/proof_shards.py
-@@ -231,7 +231,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
+@@ -239,7 +239,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
      # A shard narrows every fault it can, so a null there is not one of its entries.
      if "narrowed_to" not in entry:
          problems.append("it does not say whether it ran the whole step")

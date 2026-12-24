@@ -30,13 +30,13 @@ import prove_checks as prove  # noqa: E402
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "proof.yml"
 KEY = "sha256:" + "a" * 64
 CLEAN = {"commit": "0123456789ab", "platform": "Linux x86_64", "compiler": "a compiler",
-         "ci_run": "1", "shard": "linux-01"}
+         "ci_run": "1", "shard": "scripts-01"}
 LOCAL = {"platform": "Darwin arm64", "ci_run": None, "shard": "macos-01"}
 
 WHOLE = prove.Fault("whole", "py-scripts", "an example", 1, "a line of no one test")
 NARROW = prove.Fault("narrow", "py-scripts", "an example", 1,
                      "FAIL: test_every_listed_fault_is_in_one_shard (__main__.Split")
-CONTROL = prove.Fault("control", "render-check", "an example", 0, "", control=True)
+CONTROL = prove.Fault("control", "py-scripts", "an example", 0, "", control=True)
 FAULTS = (WHOLE, NARROW, CONTROL)
 FINGERPRINTS = {fault.id: f"print-{fault.id}" for fault in FAULTS}
 
@@ -81,27 +81,38 @@ class Split(unittest.TestCase):
         self.assertLessEqual(sum(shards.MOST_SHARDS.values()), 20)
         self.assertLessEqual(shards.MOST_SHARDS["macos"], 5)
 
-    def test_each_hosts_shards_are_the_same_planned_alone_or_together(self):
+    def test_each_parts_shards_are_the_same_planned_alone_or_together(self):
         together = shards.split(shards.chosen_faults(None))
-        apart = {host: shards.split(shards.chosen_faults(None, host)) for host in shards.RUNNERS}
-        for host, alone in apart.items():
-            self.assertTrue(alone and all(name.startswith(host) for name in alone), host)
-        self.assertEqual({**apart["linux"], **apart["macos"]}, together)
+        apart = {part: shards.split(shards.chosen_faults(None, part)) for part in shards.RUNNERS}
+        for part, alone in apart.items():
+            self.assertTrue(alone and all(name.startswith(part) for name in alone), part)
+        self.assertEqual({**apart["linux"], **apart["scripts"], **apart["macos"]}, together)
+
+    def test_each_part_holds_its_own_steps(self):
+        by_id = {fault.id: fault for fault in prove.FAULTS}
+        for name, ids in shards.split(shards.chosen_faults(None)).items():
+            steps = {by_id[fault].check for fault in ids}
+            self.assertEqual("py-scripts" in steps, name.startswith("scripts"), name)
 
     def test_a_plan_with_no_shard_is_an_error(self):
-        with self.assertRaisesRegex(SystemExit, "none of these faults runs on linux"):
-            shards.main(["plan", "--only", "crc32c-armv8-last-byte", "--host", "linux"])
+        with self.assertRaisesRegex(SystemExit, "none of these faults is in part linux"):
+            shards.main(["plan", "--only", "crc32c-armv8-last-byte", "--part", "linux"])
 
     def test_an_unknown_fault_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "unknown faults: .'no-such-fault'"):
             shards.chosen_faults("no-such-fault")
 
 
+NARROW_FILE = "tests/scripts/test_proof_shards.py"
+
+
 def entry_of(fault, **changes):
     entry = {"fault_id": fault.id, "check": fault.check, "what": fault.what, "kind": "mutation",
              "fingerprint": FINGERPRINTS[fault.id], "test_jobs": None, "in_clean_log": False,
              "expected_exit": fault.expected_exit, "expected_string": fault.expected_string,
-             "narrowed_to": "tests/scripts/test_proof_shards.py" if fault is NARROW else None,
+             "narrowed_to": NARROW_FILE if fault is NARROW else None,
+             "arguments": ["--py-files", NARROW_FILE] if fault is NARROW else [*fault.arguments],
+             "fault_arguments": [], "whole_step": fault in (WHOLE, CONTROL),
              "actual_exit": fault.expected_exit, "matched_string": fault.expected_string or None,
              "baseline_passed": True, "verdict": "UNDETECTED" if fault.control else "PROVEN",
              **({"control": True} if fault.control else {}), **CLEAN}
@@ -120,11 +131,11 @@ def record_of(*entries, **changes):
 class Join(unittest.TestCase):
     def join(self, *documents):
         return shards.join([(f"{index}.json", document) for index, document in
-                            enumerate(documents)], FAULTS, KEY, FINGERPRINTS)
+                            enumerate(documents)], FAULTS, KEY, FINGERPRINTS, CLEAN["commit"])
 
     def whole_on_macos(self):
         return unittest.mock.patch.object(
-            shards, "host_of", lambda fault: "macos" if fault is WHOLE else "linux")
+            shards, "part_of", lambda fault: "macos" if fault is WHOLE else "scripts")
 
     def assert_refused(self, said, *documents):
         _, _, problems = self.join(*documents)
@@ -141,6 +152,19 @@ class Join(unittest.TestCase):
         self.assertEqual(entries["whole"], whole)
         self.assertEqual(entries["narrow"]["ci_run"], "1")
         self.assertEqual(clean, [{"check": "py-scripts", "passed": True, **CLEAN}])
+
+    def test_parts_run_apart_at_one_commit_are_joined(self):
+        # Three runs, as in a staged proof: each has its own run id, or none on a local Mac.
+        parts = {"whole": "macos", "narrow": "scripts", "control": "linux"}
+        made = {"whole": LOCAL, "narrow": {"ci_run": "3"},
+                "control": {"ci_run": "2", "shard": "linux-01"}}
+        clean = {"check": "py-scripts", "passed": True, **CLEAN, "ci_run": "3"}
+        with unittest.mock.patch.object(shards, "part_of", lambda fault: parts[fault.id]):
+            entries, _, problems = self.join(*(
+                record_of(entry_of(fault, **made[fault.id]),
+                          whole_step_clean=[clean] if fault is NARROW else [])
+                for fault in FAULTS))
+        self.assertEqual((problems, sorted(entries)), ([], ["control", "narrow", "whole"]))
 
     def test_another_content_key_is_refused(self):
         self.assert_refused("made at content key", record_of(
@@ -160,8 +184,8 @@ class Join(unittest.TestCase):
 
     def test_an_entry_of_another_shard_or_platform_than_its_faults_is_refused(self):
         rest = (entry_of(NARROW), entry_of(CONTROL))
-        self.assert_refused("whole: it was made in shard 'linux-02', not in 'linux-01'",
-                            record_of(entry_of(WHOLE, shard="linux-02"), *rest))
+        self.assert_refused("whole: it was made in shard 'scripts-02', not in 'scripts-01'",
+                            record_of(entry_of(WHOLE, shard="scripts-02"), *rest))
         self.assert_refused("whole: it was made on 'Darwin arm64', not on 'Linux x86_64'",
                             record_of(entry_of(WHOLE, platform="Darwin arm64"), *rest))
         with self.whole_on_macos():
@@ -178,9 +202,27 @@ class Join(unittest.TestCase):
         # The faults, the prover and the pages, which the whole step reads, are outside the key.
         other = dict(CLEAN, commit="ba9876543210")
         clean = [{"check": "py-scripts", "passed": True, **place} for place in (CLEAN, other)]
-        self.assert_refused("entries of different commits: 0123456789ab, ba9876543210", record_of(
+        self.assert_refused("entries made at commit ba9876543210, and HEAD is 0123456789ab",
+                            record_of(
             entry_of(WHOLE), entry_of(NARROW, **other), entry_of(CONTROL),
             whole_step_clean=clean))
+
+    def test_entries_all_of_another_commit_than_head_are_refused(self):
+        # They agree with one another, and the content key is HEAD's.
+        other = dict(CLEAN, commit="ba9876543210")
+        self.assert_refused("entries made at commit ba9876543210, and HEAD is 0123456789ab",
+                            record_of(*(entry_of(fault, **other) for fault in FAULTS),
+                                      whole_step_clean=[{"check": "py-scripts", "passed": True,
+                                                         **other}]))
+
+    def test_an_entry_that_hides_what_it_ran_is_refused(self):
+        for fault, field, value in ((NARROW, "whole_step", True), (NARROW, "arguments", []),
+                                    (WHOLE, "whole_step", False), (WHOLE, "whole_step", "dropped"),
+                                    (WHOLE, "arguments", ["--test-regex", "One"]),
+                                    (WHOLE, "fault_arguments", ["--test-regex", "None"])):
+            with self.subTest(fault=fault.id, field=field, value=value):
+                self.assert_refused(f"{fault.id}: its {field} is", record_of(*(
+                    entry_of(one, **({field: value} if one is fault else {})) for one in FAULTS)))
 
     def test_another_schema_is_refused(self):
         self.assert_refused("not a record of the schema", record_of(
@@ -229,7 +271,7 @@ class Join(unittest.TestCase):
     def test_a_narrowed_fault_needs_the_whole_steps_clean_run_in_its_shard(self):
         said = "narrow: it was narrowed, and its record has no clean run of the whole step"
         run = {"check": "py-scripts", "passed": True, **CLEAN}
-        for clean in ([], [dict(run, passed=False)], [dict(run, shard="linux-02")],
+        for clean in ([], [dict(run, passed=False)], [dict(run, shard="scripts-02")],
                       [dict(run, ci_run="2")], [dict(run, check="hygiene")],
                       [dict(run, commit="ba9876543210")]):
             with self.subTest(clean=clean):
@@ -255,23 +297,26 @@ class JoinFiles(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
         self.addCleanup(shutil.rmtree, self.root)
         self.output = self.root / "check-proofs.json"
+        self.head, self.changed = CLEAN["commit"], set()
         printed = subprocess.CompletedProcess([], 0, json.dumps(FINGERPRINTS), "")
         for patch in (unittest.mock.patch.multiple(
                           prove, FAULTS=FAULTS, OUTPUT=self.output, LEFT_FOR_LAST=("whole",),
                           content_key=lambda: KEY, source_commit=lambda: "0123456789ab"),
-                      unittest.mock.patch.object(shards, "run_prover",
-                                                 lambda *a, **k: printed)):
+                      unittest.mock.patch.multiple(
+                          shards, run_prover=lambda *a, **k: printed,
+                          head_commit=lambda: self.head,
+                          changed_since=lambda commit: self.changed)):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def join(self, *documents, only=None, output=None, host=None):
+    def join(self, *documents, only=None, output=None, part=None):
         paths = []
         for index, document in enumerate(documents):
             paths.append(self.root / f"{index}.json")
             paths[-1].write_text(json.dumps(document), encoding="utf-8")
         self.said = io.StringIO()
         with contextlib.redirect_stderr(self.said), contextlib.redirect_stdout(self.said):
-            return shards.join_files(paths, output or self.output, only, host)
+            return shards.join_files(paths, output or self.output, only, part)
 
     def test_a_refusal_exits_1_and_writes_nothing(self):
         self.assertEqual(self.join(record_of(entry_of(CONTROL))), 1)
@@ -286,6 +331,13 @@ class JoinFiles(unittest.TestCase):
         # At a later commit, which holds the joined record, and in no shard.
         last = record_of(entry_of(WHOLE, ci_run="2", commit="ba9876543210", shard=None),
                          whole_step_clean=[])
+        self.head = "ba9876543210"
+        for changed, said in (({"README.md", "faults/one.patch"}, "own files: faults/one.patch"),
+                              ({"scripts/prove_checks.py"}, "own files: scripts/prove_checks.py")):
+            self.changed = changed
+            self.assertEqual(self.join(copy.deepcopy(joined), last), 1)
+            self.assertIn(said, self.said.getvalue())
+        self.changed = {"README.md", "WRITEUP.md", "results/check-proofs.json"}
         self.assertEqual(self.join(copy.deepcopy(joined), last), 0, self.said.getvalue())
         joined = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual([entry["ci_run"] for entry in joined["faults"]], ["2", "1", "1"])
@@ -298,19 +350,19 @@ class JoinFiles(unittest.TestCase):
         self.assertEqual(self.join(document, only="narrow", output=self.root / "some.json"), 0)
 
 
-    def test_one_hosts_faults_are_joined_apart_and_then_with_the_rest(self):
+    def test_one_parts_faults_are_joined_apart_and_then_with_the_rest(self):
         ci = record_of(entry_of(CONTROL), whole_step_clean=[])
         local = record_of(entry_of(NARROW, **LOCAL), whole_step_clean=[
             {"check": "py-scripts", "passed": True, **CLEAN, **LOCAL}])
-        with unittest.mock.patch.object(shards, "host_of", lambda fault: "macos" if fault is NARROW
-                                        else "linux"):
+        with unittest.mock.patch.object(shards, "part_of", lambda fault: "macos" if fault is NARROW
+                                        else "scripts"):
             with self.assertRaisesRegex(SystemExit, "some faults alone are not the proof"):
-                self.join(ci, host="linux")
-            some = self.root / "linux.json"
-            self.assertEqual(self.join(ci, host="linux", output=some), 0, self.said.getvalue())
+                self.join(ci, part="scripts")
+            some = self.root / "scripts.json"
+            self.assertEqual(self.join(ci, part="scripts", output=some), 0, self.said.getvalue())
             self.assertEqual(self.join(ci), 1)
-            linux = json.loads(some.read_text(encoding="utf-8"))
-            self.assertEqual(self.join(linux, local), 0, self.said.getvalue())
+            scripts = json.loads(some.read_text(encoding="utf-8"))
+            self.assertEqual(self.join(scripts, local), 0, self.said.getvalue())
         joined = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual([entry["fault_id"] for entry in joined["faults"]], ["narrow", "control"])
 
@@ -328,8 +380,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.TEXT.count("permissions:"), 1)
         self.assertNotIn("secrets", self.TEXT)
 
-    def test_a_run_of_one_host_does_not_wait_for_another_hosts(self):
-        self.assertIn("  group: proof-${{ github.ref }}-${{ inputs.host }}\n", self.TEXT)
+    def test_a_run_of_one_part_does_not_wait_for_another_parts(self):
+        self.assertIn("  group: proof-${{ github.ref }}-${{ inputs.part }}\n", self.TEXT)
 
     def test_its_jobs_stay_within_the_limits(self):
         self.assertIn("max-parallel: 20\n", self.TEXT)

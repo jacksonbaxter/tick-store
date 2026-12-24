@@ -9285,13 +9285,29 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   `test_a_skipped_acceptance_test_fails_the_step`, so the shard narrowed nothing. GNU grep will
   not read the file its output goes to, so `check.sh`'s acceptance step missed a skipped test
   there. It passed on macOS. `af99a07` put that right, and this branch has it.
-- **Shown failing.** The new checks have 30 faults: the split and the join (`shards-*`, `join-*`),
+- **Shown failing.** The new checks had 30 faults at first: the split and the join (`shards-*`, `join-*`),
   the prover's narrowing (`prover-narrow*`, `prover-failed-whole-step-ignored`,
   `prover-bytecode-kept`), `check.sh --py-files` (`check-sh-py-files-*`), the pages' words on
   narrowed and local runs, and the new workflow. In a first run of 25 with `--narrow` on macOS, 24
   were PROVEN and the control UNDETECTED. `prover-narrows-before-the-whole-step` was not: its test
   stopped on an error of its own, not on its assertion. I corrected the test, and the second run
-  on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree.
+  on GitHub gave PROVEN. All 30 were PROVEN in one last run on macOS, on the merged tree. Two
+  reviews added 21 more, for 51 in all. For each of the 21, and each older one whose patch was
+  remade, I ran the test it names alone on macOS: it passes clean and fails on the fault. That is
+  not the prover's verdict, which the full proof gives.
+- **What the first review found.** 36 `dev-test` faults expected a bare test name, which ctest prints
+  of a passing test too, so a fault that broke another test could be PROVEN. The prover also kept a
+  narrowed proof made at another commit, and called any run with a run id in its environment CI's.
+  The joiner took a wrong shard, a wrong platform, a blank `ci_run`, a changed description and a
+  `narrowed_to` set to null. Two whole runs of `dev-test`, one test at a time, came near the job's
+  time limit.
+- **What the second review found.** `fuzz-container-metadata-start` expected libc++'s words for an
+  uncaught exception, and the Linux build uses libstdc++; it now expects the exception's own text,
+  with the same exit code. Records that agreed on a commit older than HEAD were joined: the content
+  key was compared already, and cannot see the faults, the prover or the pages, so the joiner now
+  compares the commit. The statement counted the runs narrowed to a test file and left out 51 that
+  ran only some tests or source files; each entry now says what it ran, and the count comes from
+  that.
 - **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
   on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
   made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".

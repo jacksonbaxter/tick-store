@@ -43,8 +43,12 @@ whole step. That file's failure is the whole step's: the step runs each of its f
 of its own, writes each one's output to its log, and fails with the same exit code when any fails.
 Nothing else about the verdict changes. Before the first such fault, the whole step must pass on
 the clean tree, once per run of this script; where it does not, none of them is proven. Each entry
-says in narrowed_to which file it ran, or null for the whole step, and the record holds the clean
-runs of the whole step in whole_step_clean.
+says in narrowed_to which file it ran, or null, and the record holds the clean runs of the whole
+step in whole_step_clean. A fault of another step can be narrowed too, always, by its own arguments:
+to some tests by --test-regex or some source files by --tidy-files. Each entry holds what check.sh
+was given in arguments, and in fault_arguments what the faulted run alone was given besides;
+whole_step is false where the arguments leave part of the step unrun, and the record's statement
+counts those.
 
 Each entry says where it was made: its commit, platform, compiler, GitHub Actions run id or null,
 and shard or null. The run id is the environment's word, which a person can set by hand. A
@@ -114,6 +118,8 @@ NARROWED_STEP_FILES = ("tests/scripts/test_*.py", "tests/compare/test_guard.py")
 LEFT_FOR_LAST = ("ties-measured-code-changed",)
 # The steps --test-jobs is for.
 CTEST_STEPS = ("dev-test", "asan-test", "tsan-test")
+# check.sh's options that leave part of a step unrun.
+NARROWING_OPTIONS = {"--py-files", "--test-regex", "--tidy-files"}
 
 
 def edit_json(path, change):
@@ -906,10 +912,11 @@ FAULTS = (
     # The seed generator takes real store files apart and rebuilds them, so a parser that
     # misreads every valid file stops fuzz-build before any fuzzing, as it does here: the
     # rebuilt metadata names a codec that does not exist. The fault after it is one only a
-    # corrupt file shows, which reaches the fuzzer.
+    # corrupt file shows, which reaches the fuzzer. Each C++ library words an uncaught exception
+    # its own way, so the text expected is the exception's own; the exit code shows the abort.
     Fault("fuzz-container-metadata-start", "fuzz-build", "the container parser starts the "
           "footer's metadata area one byte past the section entries", EXIT_SEED_GENERATOR,
-          "uncaught exception of type std::runtime_error: invalid argument: codec id"),
+          "invalid argument: codec id"),
     Fault("fuzz-container-block-reserved", "fuzz-container", "the container parser stops "
           "refusing a block entry whose reserved field is not zero, so a file the writer cannot "
           "make is accepted", EXIT_LIBFUZZER, "check_container:", arguments=FUZZ_ARGUMENTS),
@@ -3612,7 +3619,7 @@ FAULTS = (
           "FAIL: test_a_cut_end_is_refused (__main__.DamagedStore"),
     # The proof in parallel jobs: its split, its join, and faults run on one test file.
     Fault("shards-fault-in-no-shard", "py-scripts",
-          "proof_shards.py drops a host's first shard where it has more than one, so its faults "
+          "proof_shards.py drops a part's first shard where it has more than one, so its faults "
           "are in none",
           CHECK_FAILED,
           "FAIL: test_every_listed_fault_is_in_one_shard (__main__.Split"),
@@ -3622,7 +3629,7 @@ FAULTS = (
           CHECK_FAILED,
           "FAIL: test_an_arm64_fault_goes_to_macos_and_no_other_does (__main__.Split"),
     Fault("shards-unbalanced", "py-scripts",
-          "proof_shards.py puts every fault of a host in one shard, past the length a job may run",
+          "proof_shards.py puts every fault of a part in one shard, past the length a job may run",
           CHECK_FAILED,
           "FAIL: test_no_shard_is_much_longer_than_the_longest_fault_needs (__main__.Split"),
     Fault("join-other-key-taken", "py-scripts",
@@ -3712,7 +3719,7 @@ FAULTS = (
     Fault("writeup-narrowed-runs-uncounted", "py-scripts",
           "render_writeup.py counts no fault of the record as run on one test file",
           CHECK_FAILED,
-          "FAIL: test_the_faults_that_ran_one_test_file_are_counted (__main__.Prover"),
+          "FAIL: test_the_faults_that_ran_part_of_their_step_are_counted (__main__.Prover"),
     Fault("proof-workflow-starts-on-push", "py-scripts",
           "the proof's workflow starts on every push, not only by hand",
           CHECK_FAILED,
@@ -3720,14 +3727,14 @@ FAULTS = (
     Fault("actionlint-broken-proof-workflow", "actionlint", "the proof's workflow names a matrix "
           "key that does not exist", CHECK_FAILED, "no_such_runner", break_proof_workflow),
     Fault("shards-host-ignored", "py-scripts",
-          "proof_shards.py plans every host's shards when one is named, so a run waits on macOS "
+          "proof_shards.py plans every part's shards when one is named, so a run waits on macOS "
           "runners",
           CHECK_FAILED,
-          "FAIL: test_each_hosts_shards_are_the_same_planned_alone_or_together (__main__.Split"),
+          "FAIL: test_each_parts_shards_are_the_same_planned_alone_or_together (__main__.Split"),
     Fault("join-one-host-over-the-record", "py-scripts",
-          "proof_shards.py writes one host's faults alone over the committed record",
+          "proof_shards.py writes one part's faults alone over the committed record",
           CHECK_FAILED,
-          "FAIL: test_one_hosts_faults_are_joined_apart_and_then_with_the_rest "
+          "FAIL: test_one_parts_faults_are_joined_apart_and_then_with_the_rest "
           "(__main__.JoinFiles"),
     Fault("join-local-run-at-another-key-taken", "py-scripts",
           "proof_shards.py joins a record made outside CI whatever its content key",
@@ -3804,7 +3811,38 @@ FAULTS = (
     Fault("proof-workflow-hosts-in-one-queue", "py-scripts",
           "a macOS run of the proof workflow holds up the branch's Linux run",
           CHECK_FAILED,
-          "FAIL: test_a_run_of_one_host_does_not_wait_for_another_hosts (__main__.Workflow"),
+          "FAIL: test_a_run_of_one_part_does_not_wait_for_another_parts (__main__.Workflow"),
+    Fault("join-older-commit-than-head-taken", "py-scripts",
+          "proof_shards.py joins entries that agree on a commit earlier than HEAD",
+          CHECK_FAILED,
+          "FAIL: test_entries_all_of_another_commit_than_head_are_refused (__main__.Join"),
+    Fault("join-changed-tree-under-the-last-fault", "py-scripts",
+          "proof_shards.py adds the last fault to entries of a commit whose planted faults "
+          "differ from HEAD's",
+          CHECK_FAILED,
+          "FAIL: test_the_last_fault_is_named_until_a_second_join_adds_it (__main__.JoinFiles"),
+    Fault("join-part-of-a-step-taken-as-whole", "py-scripts",
+          "proof_shards.py joins an entry that calls part of a step the whole",
+          CHECK_FAILED,
+          "FAIL: test_an_entry_that_hides_what_it_ran_is_refused (__main__.Join"),
+    Fault("shards-parts-not-apart", "py-scripts",
+          "proof_shards.py puts the faults of py-scripts in the other steps' shards, so neither "
+          "part can run first",
+          CHECK_FAILED,
+          "FAIL: test_each_part_holds_its_own_steps (__main__.Split"),
+    Fault("prover-filtered-runs-uncounted", "py-scripts",
+          "the record's statement leaves out the runs that --test-regex or --tidy-files narrowed",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("prover-filtered-run-called-whole", "py-scripts",
+          "prove_checks.py records a clang-tidy run of one file as the whole step",
+          CHECK_FAILED,
+          "FAIL: test_the_record_says_how_many_did_not_run_the_whole_step (__main__.Narrowing"),
+    Fault("render-filtered-runs-unsaid", "py-scripts",
+          "render_results.py's proofs paragraph does not say that some faults ran only some of "
+          "their step's tests",
+          CHECK_FAILED,
+          "FAIL: test_narrowed_runs_are_said_not_to_be_the_whole_step (__main__.ProofsBlockTest"),
     Fault("control-comment-only", "render-check", "a comment, which no check should notice",
           0, "", control=True),
 )
@@ -4183,9 +4221,18 @@ def whole_step_passes(raw_root):
     return result.script_exit == 0 and result.status == "PASS"
 
 
+def arguments_of(fault, narrowed_to):
+    """What check.sh is given besides the step, clean and faulted alike."""
+    return fault.arguments + (("--py-files", narrowed_to) if narrowed_to else ())
+
+
+def runs_whole_step(arguments):
+    return not NARROWING_OPTIONS & set(arguments)
+
+
 def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
     raw_folder = raw_root / fault.id
-    arguments = fault.arguments + (("--py-files", narrowed_to) if narrowed_to else ())
+    arguments = arguments_of(fault, narrowed_to)
     entry = {
         "fault_id": fault.id,
         "check": fault.check,
@@ -4195,6 +4242,9 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
         "expected_exit": fault.expected_exit,
         "expected_string": fault.expected_string,
         "narrowed_to": narrowed_to,
+        "arguments": list(arguments),
+        "fault_arguments": list(fault.fault_arguments),
+        "whole_step": runs_whole_step(arguments),
         "test_jobs": test_jobs if fault.check in CTEST_STEPS else None,
         "actual_exit": None,
         "matched_string": None,
@@ -4264,15 +4314,22 @@ def made_here(compiler, shard):
 def record_of(key, commit, entries, clean_runs):
     """The record as it is written, its statement worded for what it holds."""
     ordered = [entries[fault.id] for fault in FAULTS if fault.id in entries]
-    narrowed = sum(1 for entry in ordered if entry.get("narrowed_to"))
+    partial = [entry for entry in ordered if entry.get("whole_step") is False]
+    narrowed = sum(1 for entry in partial if entry.get("narrowed_to"))
     statement = ("Each fault ran in a throwaway clone. Baseline passed, the fault applied, the "
                  "same step failed with this exit code and string, the fault reverted.")
+    if partial:
+        statement += (f" {len(partial)} of these {len(ordered)} runs did not run the whole step, "
+                      "clean or faulted: their whole_step is false.")
     if narrowed:
-        statement += (f" {narrowed} of these {len(ordered)} runs did not run the whole step: for "
-                      f"them the baseline and the faulted run were both of the one {NARROWED_STEP} "
-                      "test file narrowed_to names. The whole step passed on the clean tree once "
-                      "in each run that did so, as whole_step_clean lists; it was not run whole "
-                      "with those faults applied.")
+        statement += (f" In {narrowed} of them both runs were of the one {NARROWED_STEP} test "
+                      "file narrowed_to names. The whole step passed on the clean tree once in "
+                      "each run that did so, as whole_step_clean lists; it was not run whole with "
+                      "those faults applied.")
+    if len(partial) > narrowed:
+        statement += (f" In {len(partial) - narrowed} of them both runs were of the tests or "
+                      "source files alone that --test-regex or --tidy-files in their arguments "
+                      "names, and whole_step_clean says nothing of their steps.")
     at_once = [entry["test_jobs"] for entry in ordered if (entry.get("test_jobs") or 1) > 1]
     if at_once:
         statement += (f" In {len(at_once)} of these {len(ordered)} runs ctest ran up to "

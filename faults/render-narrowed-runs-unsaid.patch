@@ -1,11 +1,11 @@
 diff --git a/scripts/render_results.py b/scripts/render_results.py
-index d311863..dee9787 100644
+index ba30ea6..208464a 100644
 --- a/scripts/render_results.py
 +++ b/scripts/render_results.py
-@@ -4601,7 +4601,7 @@ def render_proofs(path, prover=None):
-     text = (f"`{PROOFS_FILE.as_posix()}` holds {runs}, made at source commit `{commit[:7]}`"
-             f"{where}: {', and '.join(parts)}.")
-     narrowed = sum(1 for entry in entries if entry.get("narrowed_to"))
+@@ -4605,7 +4605,7 @@ def render_proofs(path, prover=None):
+     if partial:
+         text += (f" {counted_with(len(partial), 'run')} of these "
+                  f"{'was' if len(partial) == 1 else 'were'} of part of a step, not the whole.")
 -    if narrowed:
 +    if narrowed == len(entries):
          text += (f" {counted_with(narrowed, 'fault')} of these ran only the one test file that "

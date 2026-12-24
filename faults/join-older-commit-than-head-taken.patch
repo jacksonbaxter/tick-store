@@ -1,0 +1,15 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 404e0de..76587be 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -321,7 +321,9 @@ def join(records, chosen, key, fingerprints, head):
+     if missing:
+         problems.append(f"{len(missing)} faults have no entry: {', '.join(missing)}")
+     commits = {str(entry.get("commit")) for entry in entries.values()}
+-    problems += commit_problems(commits, head, any(fault not in planned for fault in entries))
++    if len(commits) > 1:
++        problems += commit_problems(commits, head,
++                                    any(fault not in planned for fault in entries))
+     return entries, clean_runs, problems
+ 
+ 

@@ -1,10 +1,10 @@
 diff --git a/scripts/render_results.py b/scripts/render_results.py
-index d311863..948c95c 100644
+index ba30ea6..3c48c3e 100644
 --- a/scripts/render_results.py
 +++ b/scripts/render_results.py
-@@ -4607,7 +4607,7 @@ def render_proofs(path, prover=None):
-                  "`py-scripts` step, which ran whole on the clean tree once in each job that did "
-                  "so.")
+@@ -4616,7 +4616,7 @@ def render_proofs(path, prover=None):
+                  f"that {'its' if filtered == 1 else 'their'} `arguments` "
+                  f"{'names' if filtered == 1 else 'name'}, clean and then faulted.")
      local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
 -    if local:
 +    if local == len(entries):
