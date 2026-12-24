@@ -1,6 +1,6 @@
 # tick-store benchmarks and targets
 
-Status: the final review, Phase 4 of [docs/TASKS.md](docs/TASKS.md#phase-4-final-review-and-done-criteria). The measured code is `ede0176`, the freeze: none of the code the benchmarks and the comparison build and run changed after that commit. The fuzz harness is judged at `8616263`, where the library code measured at `ede0176` is identical: only `fuzz/`, two unit-test files and `scripts/coverage.sh` differ. Every verdict is in [RESULTS.md](RESULTS.md#targets).
+Status: what is done and what is open is in [docs/TASKS.md](docs/TASKS.md#phase-4-final-review-and-done-criteria), Phase 4. The measured code is `ede0176`, the freeze: none of the code the benchmarks and the comparison build and run changed after that commit. The fuzz harness is judged at `8616263`, where the library code measured at `ede0176` is identical: only `fuzz/`, two unit-test files and `scripts/coverage.sh` differ. Every verdict is in [RESULTS.md](RESULTS.md#targets).
 
 Every source figure below is a published figure, or
 arithmetic on one, used as a target or as context. The exceptions are the file facts in CR-1 and Data, which come from the downloaded
@@ -17,7 +17,9 @@ Full evidence, with quotes and locations, is in `research/evidence/`.
 - **Relative**: the target is to beat a comparison system on the same harness, so the number comes from our own run.
 - **UNCONFIRMED**: no source supports a number. The row says where I looked. No figure has been invented to fill the gap.
 - **Derived**: arithmetic on published figures, shown in the row. The source does not state the result.
-- A missed target stays in this file, with the measured number, the gap and the reason. Targets are not lowered to fit.
+- A missed target stays in this file, and targets are not lowered to fit. Its measured number is in
+  [RESULTS.md](RESULTS.md#targets), and the number, the gap and, where it was measured, the reason are in
+  [WRITEUP.md](WRITEUP.md#missed-targets).
 
 ## Hosts
 

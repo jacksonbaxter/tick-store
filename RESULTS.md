@@ -10,6 +10,10 @@ comes from.
 - [Comparison](#comparison): tick-store, Parquet, ArcticDB and QuestDB on the same day and machine.
 - [Benchmarks](#benchmarks): the decode benchmarks behind the decode targets.
 
+[WRITEUP.md](WRITEUP.md) is the essay on these results. Its
+[Missed targets](WRITEUP.md#missed-targets) gives each miss with its gap and, where it was measured,
+the reason.
+
 ## Targets
 
 `scripts/targets.json` defines each row: the target, and where its figure is in a committed
