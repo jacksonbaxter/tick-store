@@ -122,8 +122,8 @@ which are counted over the whole clock, so the two-clock rule does not take the 
 The query clocks do not cover the same work either. tick-store's stops when the rows are in its query
 process's memory, QuestDB's after it has sent every row to the Python client and built an Arrow table
 there, and Parquet and ArcticDB run inside the Python process and end with an Arrow table. This
-favours tick-store against QuestDB, mostly on Q2, which returns the most rows, and the size of the
-effect was not measured.
+favours tick-store against QuestDB, mostly on Q1 and Q2, which return the most rows, 527,644 and
+739,944, and the size of the effect was not measured.
 
 CR-2 takes QuestDB's 22,897,786,880 B, the table as its queries read it. After the queries, QuestDB's
 own conversion of the day's partition to Parquet left 5,626,335,232 B allocated, by the same results

@@ -49,9 +49,9 @@ timed hours apart may have run at different clocks; what that costs was not meas
 **The comparison.** Parquet, ArcticDB and QuestDB each ran the setup the comparison fixed for it in
 advance, plus the setups a selection run on a slice kept, among them ArcticDB with a table per
 stock. The others read the day as parsed columns this project exported, {{cmpL_others_input_gb}} GB;
-tick-store, its ITCH file. The query clocks cover different work: tick-store's stops with the rows in its query
+tick-store, its ITCH file. The query clocks differ: tick-store's stops with the rows in its query
 process's memory, QuestDB's after sending every row to Python and building an Arrow table, which Parquet and ArcticDB
-build in process; this favours tick-store against QuestDB, mostly on Q2, by an amount not measured. Each query ran {{cmpL_warm_runs}} times
+build in process; this favours tick-store against QuestDB, mostly on Q1 and Q2, by an unmeasured amount. Each query ran {{cmpL_warm_runs}} times
 warm, its processes proven to read nothing from storage, host swapping counted apart, and {{cmpL_cold_runs}} times cold, proven evicted. A
 write without a flush (class A) returns when the data is in the page cache; a flushed write (class
 B), after a proven flush to the device. Each write is judged on both clocks, total and
@@ -102,7 +102,7 @@ the permutation, which the store pays {{ss_locate_bits}} bits a record for.
 **Timestamps: delta, not delta-of-delta.** ITCH timestamps are irregular: the
 ideal code for a delta in file order is {{ce_ts_ideal_delta_bits}} bits, for a delta-of-delta
 {{ce_ts_ideal_dod_bits}}. PFOR delta reaches {{ce_ts_best_bits}}, its patches saving
-{{ce_ts_patch_saving_bits}} bits against the same codec unpatched. I keep timestamps per stock as
+{{ce_ts_patch_saving_bits}} bits. I keep timestamps per stock as
 residuals from a `time_base` column, the earliest time of each {{code:time_base_records}} records
 in file order, where they cost {{ss_ts_bits}} with that column's {{ss_time_base_mb}} MB and block metadata.
 
@@ -155,7 +155,7 @@ between the hosts was not measured.
 **What the writer chooses.** Each column has a fixed codec family: PFOR (plain, delta, head delta,
 scaled), a dictionary, run-length, raw bytes, or ranked PFOR, and zstd over a piece where it saves
 bytes. zstd still shrinks {{ss_add_price_zstd_blocks}} of {{ss_add_price_blocks}} PFOR-coded price
-pieces, so PFOR leaves redundancy that a block-local code does not reach.
+pieces, so PFOR leaves redundancy beyond a block-local code's reach.
 
 ## Decode: kernels and SIMD
 
@@ -304,7 +304,7 @@ AddressSanitizer and UndefinedBehaviorSanitizer: {{g3_mac_clean}} of
 Ryzen, the shortest run {{g3_shortest_s}} s ([fuzz results]({{path:fuzz}})). The fuzzing target is
 {{verdict:g3}}.
 
-A login or a backup can take
+The bound-seed gate checks fixed inputs, pass or fail. A login or a backup can take
 executions from a fuzzing run, not hide a finding: the
 [runs by target](RESULTS.md#g-3-runs-by-target) give each target's executions.
 

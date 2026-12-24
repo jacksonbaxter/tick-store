@@ -9427,8 +9427,10 @@ columns 9,119,222, ITCH store 494,650, queries 97,987, stub store 58,881,441, Go
   since a raw record of no bytes is refused as `raw length`; `record count` (`itch_segment.cpp:1056`),
   since opening the store holds the type column's count to the summary's, as two stores made by hand
   showed; `times without records` (`itch_segment.cpp:1182`), since the metadata refuses a maximum time
-  with no typed record; and `column encoder` (`itch_store.cpp:492`), since the values are held to the
-  column's range before. `sync policy` (`durability.cpp:126`) and `frame stop` (`stub_store.cpp:289`)
+  with no typed record; `rare record` (`itch_segment.cpp:836`), since a rare type's payload is made at
+  its type's own length and `decode` takes any field values there, and a unit test's comment names it
+  as a guard no file reaches; and `column encoder` (`itch_store.cpp:492`), since the values are held
+  to the column's range before. `sync policy` (`durability.cpp:126`) and `frame stop` (`stub_store.cpp:289`)
   need a value outside their enumeration.
 
 ### CI's two steps that wait on a record
