@@ -330,6 +330,8 @@ class CheckScript(unittest.TestCase):
 
         bare = self.logs / "history"
         git("clone", "-q", "--shared", "--no-checkout", str(REPO_ROOT), str(bare))
+        git("-C", str(bare), "config", "gc.auto", "0")
+        git("-C", str(bare), "config", "maintenance.auto", "false")
         (bare / ".git").rename(tree / ".git")
         git("reset", "-q")
         commit = commit_ids.Resolver(REPO_ROOT).resolve("8616263b7561").commit
