@@ -434,8 +434,9 @@ other file, prose too, makes it refuse, and `check-ties` is what holds the recor
 
 `check` cannot judge what it has nothing to compare with. Besides a wrong run id in `ci_run`, it
 passes a record with a field it does not know added to an entry, with a clean run of the whole step
-added to `whole_step_clean` that no entry needs, or with an entry's `test_jobs` changed from null to
-1, which the statement words alike.
+added to `whole_step_clean` that no entry needs, with an entry's `test_jobs` changed from null to 1,
+which the statement words alike, or with any text as the `compiler` of an entry that was not narrowed
+to one test file.
 
 **A record is published only after `check` passes.** After a commit that changes only documents, a
 plain `prove_checks.py --narrow`, with no `--only`, proves the narrowed faults again at the new

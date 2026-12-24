@@ -245,7 +245,7 @@ an injected fault.
 ```sh
 python3 -I scripts/prove_checks.py            # resumes, skipping what is already proven
 python3 -I scripts/prove_checks.py --force    # redoes every fault
-python3 -I scripts/prove_checks.py --only ubsan-shift-64
+python3 -I scripts/prove_checks.py --only ubsan-shift-64 --record build/one.json  # one fault
 ```
 
 Each fault is a patch in `faults/` or a data mutation in the script. It runs in a throwaway
@@ -306,6 +306,9 @@ $tools/tick_roundtrip ingest $day build/12302019.tsc --durability page_cache
 $tools/tick_roundtrip verify $day build/12302019.tsc --expect-sha256 $pin
 ```
 
+**Run one ingest at a time to a store path, and never onto its own source: nothing checks either, and
+[data is lost](docs/format.md#writing-and-durability-m1-m4-m8).**
+
 `ingest` takes the durability class, `page_cache` or `device_flush`, which is never a default,
 and `--segment-records N`, by default 2^22. `verify` decodes the store segment by segment,
 re-serialises every record through the ITCH encoder, and walks those frames and the source's in
@@ -330,8 +333,9 @@ EOF
 After a line saying the store is open, the first answer holds `"locate":393,"locate_rows":36981`:
 AMZN, whose code for the day is 393. The second holds
 `"answer":[[1577698200000000000,33163,916713,1,1991100000]]`: the minute's start, 33,163 orders for
-916,713 shares, and the lowest and highest price in ten-thousandths of a dollar. The other requests,
-and the fields left out here, are in `include/tick_store/harness/query_cli.hpp`.
+916,713 shares, and the lowest and highest price in ten-thousandths of a dollar. The start is in
+nanoseconds since 1970 in exchange time: 09:30 on 30 December 2019, with no time zone applied. The
+other requests, and the fields left out here, are in `include/tick_store/harness/query_cli.hpp`.
 
 To see it catch corruption, flip one bit of the store, where bit 0 is the least significant.
 Flipping the same bit again restores the file. `layout --blocks` lists every block with its
