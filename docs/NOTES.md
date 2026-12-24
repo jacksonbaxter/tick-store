@@ -9264,16 +9264,17 @@ hosted runners, and `scripts/proof_shards.py` joins the jobs' records into one. 
 ran one test file, clean and faulted, not the whole `py-scripts` step.
 
 - **The pilot.** GitHub starts a workflow by hand only once its file is on the default branch, so I
-  ran a copy of it that starts on a push, on a branch of its own, `jb-proof-shards-pilot`, which is
-  not merged. In run 51444224085 a Linux job proved 9 faults and the control in 16.6 minutes and a
-  macOS job proved `crc32c-armv8-last-byte` in 2.5, all as expected, and the join passed. Joining
+  ran a copy of it that starts on a push, on a branch of its own, `jb-proof-shards-pilot`, which was
+  never merged and is deleted. In run 51444224085 a Linux job proved 9 faults and the control in
+  16.6 minutes and a macOS job proved `crc32c-armv8-last-byte` in 2.5, all as expected, and the
+  join passed. Joining
   the two downloaded records here, on another Python and another system, gave the same bytes. The
   record is of the pilot branch's tree, so it is not `results/check-proofs.json`, which this
   change leaves as it was. A second run, 51448021059, proved four more faults on Linux, one of
   them of the fuzz build and one of `py-compare`, in 15.1 minutes.
 - **The last fault.** In a scratch clone holding the pilot's joined record as the committed one,
   `prove_checks.py --only ties-measured-code-changed` gave "baseline True, exit 1, PROVEN" and
-  added its entry to that record.
+  added its entry to that record. `proof_shards.py last` does this now.
 - **The arm64 shard.** On the day of the pilot GitHub's macOS runners often never started a job, so
   the workflow runs the Linux shards alone unless asked, and the arm64 shard can run by itself
   there or on a local Mac. Its entries then have a null `ci_run`, and the record and the README
@@ -9322,7 +9323,16 @@ ran one test file, clean and faulted, not the whole `py-scripts` step.
   of it differed by C++ library; the fault now has the parser refuse the file. In
   `fuzz-itch-message-leak` the seed generator leaked as well, under the LeakSanitizer that is on by
   default on Linux, so the build failed first; the leak is now on type 0xFF, which the generator
-  writes out and never decodes. Run 51512330875 proved the first nine that run on Linux.
+  writes out and never decodes. Run 51512330875 proved the first nine that run on Linux, and run
+  51601839429 the leak.
+- **The ending, shown with a made-up record.** On 24 December, at `4870539`, in a scratch clone, I
+  made up an entry for each of the 820 faults that come before the last, in the three parts'
+  records, joined them, rendered and committed. `last` then proved `ties-measured-code-changed`
+  itself, and after the second commit `check` passed on all 821, with the 14 faults that edit
+  README.md current. From there I made each of these changes and committed it: to a fault's patch, to
+  a claim in WRITEUP.md, to README.md's prose, to its proofs paragraph, to these notes, to a library
+  source, and to the record's statement. `check` refused every one, and `last`, tried before its own
+  step on all but the statement, every one of those. A second `last` was refused too.
 - **The guard met a real failure.** In the first such run the whole step failed on the clean tree,
   on a workflow action's commit that `check_ties.py` did not list and on a patch my change had
   made stale, and the prover narrowed nothing: "WHOLE STEP NOT CLEAN".
