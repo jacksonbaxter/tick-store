@@ -2,7 +2,7 @@
   "schema": "tick-store-check-proofs-3",
   "content_key": "sha256:71412d30ed44647191be24277b8db3e33b00770bbe22b88767e3f93176b63558",
   "source_commit": "efcfe71b75f4",
-  "statement": "Each fault ran in a throwaway clone. Baseline passed, the fault applied, the same step failed with this exit code and string, the fault reverted. 680 of these 820 runs did not run the whole step, clean or faulted: their whole_step is false. In 629 of them both runs were of the one py-scripts test file narrowed_to names. The whole step passed on the clean tree once in each run that did so, as whole_step_clean lists; it was not run whole with those faults applied. In 51 of them the clean run was of the tests or source files alone that --test-regex or --tidy-files in their arguments names, and whole_step_clean says nothing of their steps. The faulted run was of the same ones, but in 2, where it was of what their fault_arguments name. In 56 of these 820 runs ctest ran up to 4 tests at once, clean and faulted alike, where check.sh runs them one at a time. 6 of these 820 runs were made on a machine outside CI, not by a GitHub Actions run: their ci_run is null.",
+  "statement": "Each fault ran in a throwaway clone. Baseline passed, the fault applied, the same step failed with this exit code and string, the fault reverted. 680 of these 821 runs did not run the whole step, clean or faulted: their whole_step is false. In 629 of them both runs were of the one py-scripts test file narrowed_to names. The whole step passed on the clean tree once in each run that did so, as whole_step_clean lists; it was not run whole with those faults applied. In 51 of them the clean run was of the tests or source files alone that --test-regex or --tidy-files in their arguments names, and whole_step_clean says nothing of their steps. The faulted run was of the same ones, but in 2, where it was of what their fault_arguments name. In 56 of these 821 runs ctest ran up to 4 tests at once, clean and faulted alike, where check.sh runs them one at a time. 7 of these 821 runs were made on a machine outside CI, not by a GitHub Actions run: their ci_run is null.",
   "whole_step_clean": [
     {
       "check": "py-scripts",
@@ -59,9 +59,7 @@
       "shard": "scripts-06"
     }
   ],
-  "left_for_last": [
-    "ties-measured-code-changed"
-  ],
+  "left_for_last": [],
   "faults": [
     {
       "fault_id": "unit-field-swap",
@@ -16808,6 +16806,30 @@
       "compiler": "clang version 23.1.4",
       "ci_run": "52364928787",
       "shard": "scripts-06"
+    },
+    {
+      "fault_id": "ties-measured-code-changed",
+      "check": "check-ties",
+      "what": "a library source changed after the commit every results file names",
+      "kind": "patch",
+      "fingerprint": "ffdb57b7fd2b",
+      "expected_exit": 1,
+      "expected_string": "what it measures changed since: src/itch/frame.cpp",
+      "narrowed_to": null,
+      "arguments": [],
+      "fault_arguments": [],
+      "whole_step": true,
+      "test_jobs": null,
+      "actual_exit": 1,
+      "matched_string": "what it measures changed since: src/itch/frame.cpp",
+      "baseline_passed": true,
+      "in_clean_log": false,
+      "verdict": "PROVEN",
+      "commit": "fa127b27e107",
+      "platform": "Darwin arm64",
+      "compiler": "clang version 23.1.4",
+      "ci_run": null,
+      "shard": null
     },
     {
       "fault_id": "ids-row-commit-not-in-history",
