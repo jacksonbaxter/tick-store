@@ -45,7 +45,8 @@ its messages name that were created before it, it carries as its import list (be
 
 The file has exactly these three sections. The reader refuses any version but 3. Version 1, which
 kept the locate column in file order and had no seek index or plain flag, and version 2, which
-kept every segment in file order with each column one block, are no longer read.
+kept every segment in file order with each column one block, are no longer read. Neither was ever
+released.
 
 ## Block metadata
 
@@ -339,5 +340,12 @@ table's 256 KiB index with 10 bytes per symbol. The container keeps 12 bytes of 
 and each segment summary for the footer. `docs/NOTES.md` has the footprint measured on the full days.
 The durability class,
 `page_cache` or `device_flush`, is a parameter of `ItchStoreWriter::create` and of `tick_roundtrip
-ingest`, never a default. The writer refuses a timestamp over 48 bits and a raw message that is
+ingest`, never a default.
+
+Ingest to one store path from one process at a time, and never to the source's own path or from a
+source named `<store>.partial`. Nothing checks this: two ingests at once can publish a corrupt store
+while one exits 0, and the other two uses destroy the source and exit 0
+([docs/format.md](format.md#writing-and-durability-m1-m4-m8)).
+
+The writer refuses a timestamp over 48 bits and a raw message that is
 empty, over 65,535 bytes, or one `decode` would never return raw, changing nothing.

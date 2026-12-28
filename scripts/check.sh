@@ -55,9 +55,9 @@ fuzz-stream-vbyte fuzz-stub-store"
 ALL_STEPS="dev-build dev-test oracle acceptance asan-build asan-test tsan-build tsan-test clang-tidy
 fuzz-build $FUZZ_TARGETS coverage py-scripts py-compare check-results check-compare
 check-ties render-check writeup-check actionlint hygiene"
-# check-ties is left out, though it is quick: it fails until every listed fault is proven again,
-# because results/check-proofs.json holds 101 of them, and then after each change to the code
-# until they are proven once more. The full run and CI's repo job still run it. The sanitizers,
+# check-ties is left out, though it is quick: it fails while results/check-proofs.json, the record
+# of the listed faults' proof, is of other code than this, and so after any change to the code
+# until they are proven again. The full run and CI's records job run it. The sanitizers,
 # fuzzing, clang-tidy, coverage and the Python tests take too long for this mode.
 FAST_STEPS="dev-test,oracle,acceptance,check-results,check-compare,render-check,writeup-check,\
 actionlint,hygiene"
@@ -609,7 +609,7 @@ step_check_ties() {
 # it judged, for want of git history: an exported tree, or a shallow clone. That is no pass.
 # --fast leaves that tie out and still compares every page with results/: any change to src/
 # breaks the tie until G-3, hours of fuzzing, runs again, so the everyday check would fail on
-# every such branch. The full run and CI's repo job hold it.
+# every such branch. The full run and CI's records job hold it.
 step_render_check() {
     local scope=()
     [[ $FAST -eq 0 ]] || scope=(--pages-only)

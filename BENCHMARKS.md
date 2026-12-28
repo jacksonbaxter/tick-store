@@ -1,11 +1,11 @@
 # tick-store benchmarks and targets
 
-Status: the final review, Phase 4 of [docs/TASKS.md](docs/TASKS.md#phase-4-final-review-and-done-criteria). The measured code is `ede0176`, the freeze: none of the code the benchmarks and the comparison build and run changed after that commit. The fuzz harness is judged at `8616263`, where the library code measured at `ede0176` is identical: only `fuzz/`, two unit-test files and `scripts/coverage.sh` differ. Every verdict is in [RESULTS.md](RESULTS.md#targets).
+Status: what is done and what is open is in [docs/TASKS.md](docs/TASKS.md#phase-4-final-review-and-done-criteria), Phase 4. The measured code is `ede0176`, the freeze: none of the code the benchmarks and the comparison build and run changed after that commit. The fuzz harness is judged at `8616263`, where the library code measured at `ede0176` is identical: only `fuzz/`, two unit-test files and `scripts/coverage.sh` differ. Every verdict is in [RESULTS.md](RESULTS.md#targets).
 
 Every source figure below is a published figure, or
 arithmetic on one, used as a target or as context. The exceptions are the file facts in CR-1 and Data, which come from the downloaded
-files. A research subagent opened each source, and the `Checked` column records that I then opened it too and
-recomputed any derived figure from the raw values.
+files. Each source was opened, and the `Checked` column records that it was opened a second time and any derived figure
+recomputed from the raw values. [docs/NOTES.md](docs/NOTES.md#how-the-sources-were-read) says how they were read.
 
 Full evidence, with quotes and locations, is in `research/evidence/`.
 
@@ -17,7 +17,9 @@ Full evidence, with quotes and locations, is in `research/evidence/`.
 - **Relative**: the target is to beat a comparison system on the same harness, so the number comes from our own run.
 - **UNCONFIRMED**: no source supports a number. The row says where I looked. No figure has been invented to fill the gap.
 - **Derived**: arithmetic on published figures, shown in the row. The source does not state the result.
-- A missed target stays in this file, with the measured number, the gap and the reason. Targets are not lowered to fit.
+- A missed target stays in this file, and targets are not lowered to fit. Its measured number is in
+  [RESULTS.md](RESULTS.md#targets), and the number, the gap and, where it was measured, the reason are in
+  [WRITEUP.md](WRITEUP.md#missed-targets).
 
 ## Hosts
 
@@ -82,6 +84,10 @@ Ratio does not depend on the host.
 | CR-5 | Best integer scheme at least 1.53x smaller than Gorilla XOR on the same price column | 1.82x vs 1.19x. 1.53 is derived | BOS, ICDE 2025, Fig. 10(a), printed p. 1384, https://sxsong.github.io/doc/25ICDE-BOS.pdf | Nifty-Stocks, same harness, granularity unknown | Context. The closest XOR vs integer result on stock prices. If integer loses, that is a finding | opened 2026-10-30 |
 | CR-6 | Order reference columns at most 11.2 bits per value | `Sequence_Number` 35.1% of a 4-byte `int` at zstd 14. 11.2 bits is derived | KX, same page | Same table. Its order-0 entropy is 26.2 bits | Context. A sequence number, not an order reference, and stated in bits because the columns differ in width: ITCH references are 8 bytes. They are the largest byte class in ITCH, 28 to 32% | opened 2026-10-30 |
 | CR-7 | Shares columns at most 3.8 bits per value | `Offer_Size` 11.8% of a 4-byte `int` at zstd 22. 3.8 bits is derived | KX, same page | Same table | Context | opened 2026-10-30 |
+
+CR-2 is judged on QuestDB's table as its queries read it, 22,897,786,880 B on the full day. QuestDB can also convert a day's
+partition to Parquet, which left 5,626,335,232 B after the queries, by the same results file. That form's read-back was not proven
+on the full day, and it is still larger than tick-store's 1,758,240,768 B, so CR-2's verdict is the same against either.
 
 Gorilla XOR on ITCH prices is measured and reported beside CR-4 and CR-5. For scale, published Gorilla on stock doubles is 37.7
 bits/value (ALP Table 4, Stocks-USA), and the original 1.37 bytes per point is on regular monitoring data (see Reference numbers).
@@ -208,8 +214,8 @@ measured at `ede0176` is identical.
 
 ## Reference numbers
 
-These are context only. They are recorded so the write-up can cite them, and are not targets. A research subagent opened each
-source. I also opened the TritanDB, KX, ALP, VIREL and datafusion rows, but not Gorilla, Lemire, Stream VByte,
+These are context only. They are recorded so the write-up can cite them, and are not targets. Each source was opened.
+The TritanDB, KX, ALP, VIREL and datafusion rows were opened a second time, but not Gorilla, Lemire, Stream VByte,
 Agner Fog or TSM-Bench, since no target rests on them.
 
 | Value | Counted | Source | Measured on |
@@ -238,12 +244,15 @@ code it traces to, is `research/evidence/code-quality.md` section 16.
   arithmetic that cannot overflow; allocations bounded before trusting a count; exact count or an error; truncation at every byte
   length raises; unknown ids and widths rejected.
 - **On-disk format (F1-F7)**: fixed header with magic, version and size; explicit little-endian; per-block CRC32C verified by
-  default; one codec registry with retired ids reserved; old files stay readable; golden bytes both ways; incomplete files detected.
+  default; one codec registry with retired ids reserved; old files of a released format stay readable; golden bytes both ways;
+  incomplete files detected. Versions 1 and 2 of the ITCH store were never released, and are not read
+  ([docs/store.md](docs/store.md#sections)).
 - **API (A1-A3)**: spans and `[[nodiscard]]` results; a written over-read contract; view lifetimes tied to the mapping.
 - **SIMD (S1-S7)**: forcible scalar path; one shared prolog, kernel and tail driver; exact-size buffers under ASan; every width,
   offset and tail per kernel; a direct scalar-vs-kernel `memcmp`; no silent skips; no typed unaligned loads.
-- **Tests (T1-T4)**: one corrupt fixture per validated field; bit-exact float comparison; boundary lists at every bucket edge;
-  encoded size pinned.
+- **Tests (T1-T4)**: corrupt fixtures for the validated fields, but for those
+  [docs/NOTES.md](docs/NOTES.md#refusals-no-unit-test-names) lists as named by no unit test; bit-exact float comparison; boundary
+  lists at every bucket edge; encoded size pinned.
 - **Fuzzing (Z1-Z7)**: raw bytes reach decoders below the checksum; decode, re-encode, compare oracle; memory capped; seeds from the
   real encoder; reach measured; crashers become tests; at least 4 minutes per target on each change.
 - **CI (C1-C2)**: ASan and UBSan with no recover on all tests; TSan on concurrent tests; warnings as errors; every matrix axis

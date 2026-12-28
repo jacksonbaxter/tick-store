@@ -432,6 +432,18 @@ what its entries make, word for word. None of the files committed is in the cont
 record stays that of the tree. `check` is of the commit that ends the proof: a later change of any
 other file, prose too, makes it refuse, and `check-ties` is what holds the record to the code then.
 
+`check` cannot judge what it has nothing to compare with. Besides a wrong run id in `ci_run`, it
+passes a record with a field it does not know added to an entry, with a clean run of the whole step
+added to `whole_step_clean` that no entry needs, with an entry's `test_jobs` changed from null to 1,
+which the statement words alike, or with any text as the `compiler` of an entry that was not narrowed
+to one test file.
+
+**A record is published only after `check` passes.** After a commit that changes only documents, a
+plain `prove_checks.py --narrow`, with no `--only`, proves the narrowed faults again at the new
+commit and keeps the others from the old one, as the content key is the same. The record it writes
+holds every fault, and `check-ties` and the README's paragraph take it for whole, but it is of two
+commits, and `check` refuses it.
+
 **Which commit a run proved.** GitHub starts `proof.yml` by hand only once the file is on the
 default branch. Until then a run is started by pushing a tag, `proof-<part>-<commit>`, on a commit
 that no branch holds: the proven commit with one file added, `.github/workflows/proof-by-tag.yml`.

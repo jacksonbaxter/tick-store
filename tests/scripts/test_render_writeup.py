@@ -2359,6 +2359,11 @@ DOCUMENT = {
         {"name": "size", "codecs": [
             {"family": "gorilla", "codec": "gorilla", "exact": True, "bits": 20.0}],
          "rows": 20}],
+    "dods": {"values": 10, "zero": 4, "positive": {"2^0": 3, "2^3": 1},
+             "negative": {"2^8": 1, "2^40": 1}},
+    "far": {"values": 2, "zero": 1, "positive": {"2^48": 1}, "negative": {}},
+    "short": {"values": 9, "zero": 1, "positive": {"2^0": 3}, "negative": {}},
+    "wide": {"values": 1, "zero": 0, "positive": {"2^63": 1}, "negative": {}},
 }
 FORMS = [
     ("sub", {"sub": [{"path": ["a"]}, {"path": ["b"]}]}, 7.5 - 2.0),
@@ -2397,6 +2402,11 @@ FORMS = [
     ("least not_family", {"least": {"column": "price", "not_family": "pfor", "field": "bits"}},
      30.0),
     ("codec", {"codec": "pfor_a", "column": "price", "field": ["bits"]}, 9.0),
+    # Widths of 2, 10 and 42 bits: four zeros at 1 bit, three values at 2 + 2, the one that needs
+    # 5 bits and the one that needs 10 at 3 + 10, and the one that needs 42 at 4 + 42.
+    ("least_dod_bits", {"least_dod_bits": ["dods"]}, (4 * 1 + 3 * 4 + 2 * 13 + 46) / 10),
+    # Past every width tried, a value takes 4 control bits and the 64-bit escape.
+    ("least_dod_bits escape", {"least_dod_bits": ["far"]}, (1 + 68) / 2),
 ]
 
 
@@ -2461,6 +2471,8 @@ class Forms(unittest.TestCase):
                 ({"least": {"column": "size", "family": "pfor", "field": "bits"}},
                  "no exact codec of that family"),
                 ({"codec": "nowhere", "column": "price", "field": ["bits"]}, "no one codec"),
+                ({"least_dod_bits": ["short"]}, "do not add up to its 9 values"),
+                ({"least_dod_bits": ["wide"]}, "wider than 64 bits"),
                 ({"lines": ["src/*.cpp"]}, "matches no file"),
                 ({"count_matches": "x", "source": "src/c.txt", "between": ["^NO$", "^END$"]},
                  "to count between"),

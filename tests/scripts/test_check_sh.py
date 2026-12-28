@@ -30,7 +30,9 @@ for git_variable in (*subprocess.run(["git", "rev-parse", "--local-env-vars"], c
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import check_fuzz  # noqa: E402
 import check_hygiene  # noqa: E402
+import commit_ids  # noqa: E402
 
 SCRIPT = REPO_ROOT / "scripts" / "check.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -302,26 +304,52 @@ class CheckScript(unittest.TestCase):
         # GitHub's hosted runners run as the user `runner`, and check_results.py's leak check
         # refuses a results file holding the user's name: CI's run 45742322238 found the word in
         # the gate file's header, which this Mac's user name never showed.
-        # In an exported tree render-check checks every file and then skips, for want of the
-        # history that ties G-3's file to its code; a leak there is still its failure.
-        steps = ("check-results", "check-compare", "render-check")
-        done = self.run_script("--only", ",".join(steps),
-                               env=dict(self.env, LOGNAME="runner", USER="runner"))
+        # --pages-only checks every file and page as render-check does, but not whether G-3 ran on
+        # today's code: that is the records job's question, and no user name changes its answer.
+        env = dict(self.env, LOGNAME="runner", USER="runner")
+        steps = ("check-results", "check-compare")
+        done = self.run_script("--only", ",".join(steps), env=env)
         said = "".join((self.logs / f"{step}.log").read_text() for step in steps
                        if (self.logs / f"{step}.log").exists())
-        self.assertEqual(self.summary(), {"check-results": "PASS", "check-compare": "PASS",
-                                          "render-check": "SKIP" if EXPORTED else "PASS"},
-                         said[-3000:])
+        self.assertEqual(self.summary(), dict.fromkeys(steps, "PASS"), said[-3000:])
         self.assertEqual(done.returncode, 0, done.stdout)
-        if EXPORTED:
-            self.assertIn("could not be tied to the code it judged: no git history",
-                          done.stdout)
+        done = subprocess.run([sys.executable, "-I", str(REPO_ROOT / "scripts/render_results.py"),
+                               "--check", "--pages-only"], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     @unittest.skipIf(EXPORTED, NO_HISTORY)
     def test_render_check_names_how_the_g3_file_is_tied(self):
-        done = self.run_script("--only", "render-check")
+        # In a checkout of this tree with the fuzzed code put back as it was at the file's commit,
+        # so that a change to src/ fails the records job's render-check and not this test too.
+        tree = self.exported_copy()
+        (tree / "COMMIT").unlink()
+
+        def git(*arguments):
+            done = subprocess.run(["git", *arguments], cwd=tree, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+        bare = self.logs / "history"
+        git("clone", "-q", "--shared", "--no-checkout", str(REPO_ROOT), str(bare))
+        git("-C", str(bare), "config", "gc.auto", "0")
+        git("-C", str(bare), "config", "maintenance.auto", "false")
+        (bare / ".git").rename(tree / ".git")
+        git("reset", "-q")
+        commit = commit_ids.Resolver(REPO_ROOT).resolve("8616263b7561").commit
+        tied = (*check_fuzz.TIED_PATHS, *check_fuzz.NOT_TIED)
+        git("rm", "-rfq", "--", *tied)
+        git("checkout", "-q", commit, "--", *tied)
+        command = [str(tree / "scripts" / "check.sh"), "--log-dir", str(self.logs), "--only",
+                   "render-check"]
+        done = subprocess.run(command, capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("tied: nothing fuzzed changed since 8616263b7561", done.stdout)
+        with (tree / "src" / "codec" / "pfor.cpp").open("a", encoding="utf-8") as source:
+            source.write("// changed\n")
+        done = subprocess.run(command, capture_output=True, text=True, env=self.env)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual(self.summary(), {"render-check": "FAIL"})
+        self.assertIn("the fuzzed code changed after 8616263b7561, the file's commit: "
+                      "src/codec/pfor.cpp", (self.logs / "render-check.log").read_text())
 
     def test_results_files_with_no_history_to_tie_them_skip_and_fail_under_no_skips(self):
         # An exported tree has no history to compare the results files' commits with: the

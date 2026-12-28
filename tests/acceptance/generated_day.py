@@ -1,7 +1,9 @@
 """A made-up ITCH 5.0 day, for the acceptance tests, and a way to run the built programs on it.
 
 make_day() builds each message by hand from the ITCH 5.0 layouts, beside the row a query should
-report for it. No project code makes either, so nothing here can agree with a bug by sharing it.
+report for it. Only the length prefix and the common header come from project code, frame() and
+header() in scripts/check_oracle.py, which build them from the layouts too. No C++ code makes
+either the messages or the rows, so nothing here can agree with a bug in the programs by sharing it.
 """
 
 import os

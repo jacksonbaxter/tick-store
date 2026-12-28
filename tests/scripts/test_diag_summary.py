@@ -44,7 +44,7 @@ import diag_summary  # noqa: E402
 
 COMMIT = "ede0176b10bb49e505226285530d0b91a33b4f34"
 OTHER = "fb19364" + "0" * 33
-HOME = "/home/someone/quant-projects/tick-store/freeze"
+HOME = "/home/someone/work/tick-store/freeze"
 RECORDED = ("[ perf record: Woken up 4 times to write data ]\n"
             f"[ perf record: Captured and wrote 0.905 MB {HOME}/run/perf-data/writer.data "
             "(23652 samples) ]\n")
