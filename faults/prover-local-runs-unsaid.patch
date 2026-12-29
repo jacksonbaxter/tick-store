@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..1f56019 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4502,7 +4502,7 @@ def record_of(key, commit, entries, clean_runs):
+                       f"{max(at_once)} tests at once, clean and faulted alike, where check.sh runs "
+                       "them one at a time.")
+     local = sum(1 for entry in ordered if "ci_run" in entry and entry["ci_run"] is None)
+-    if local:
++    if local == len(ordered) > 1:
+         statement += (f" {local} of these {len(ordered)} runs were made on a machine outside CI, "
+                       "not by a GitHub Actions run: their ci_run is null.")
+     return {

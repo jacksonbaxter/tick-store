@@ -1,0 +1,700 @@
+{
+  "header": {
+    "schema": 1,
+    "host": "macOS",
+    "measurement": "reported",
+    "statement": "Unpinned. No hardware counters. macOS has no thread pinning, and no unprivileged hardware counters.",
+    "cpu_model": "Apple M4 Max",
+    "kernel": "Darwin 27.2.0",
+    "compiler": "Clang 23.1.4",
+    "compile_flags": "-O3 -DNDEBUG -std=c++23",
+    "build_type": "Release",
+    "sanitizers": "none",
+    "isa": "arm64 baseline, neon kernels",
+    "commit": "ede0176b10bb49e505226285530d0b91a33b4f34",
+    "commit_source": "git",
+    "core": "not-available",
+    "sibling": "not-available",
+    "sibling_busy_percent": "not-available",
+    "second_thread": "not-available",
+    "governor": "not-available",
+    "frequency": "not-available",
+    "turbo": "not-available",
+    "pinning": "not-supported",
+    "counters": "unavailable",
+    "timer": {
+      "source": "mach_absolute_time",
+      "calibrated_against": "CLOCK_MONOTONIC_RAW",
+      "ticks_per_second": 23999999.96,
+      "resolution_ticks": 1,
+      "resolution_ns": 41.666667,
+      "read_cost_ns": 5.08189,
+      "min_publishable_ns": 416.666667,
+      "calibration_window_ns": 200000167.0
+    },
+    "load_lines": [
+      "measure.sh: start load1=3.79 at=2026-11-14T16:37:24Z",
+      "measure.sh: end load1=3.73 exit=0 at=2026-11-14T16:37:29Z",
+      "measure.sh: start load1=3.73 at=2026-11-14T16:37:29Z",
+      "measure.sh: end load1=3.62 exit=0 at=2026-11-14T16:37:35Z",
+      "measure.sh: start load1=3.62 at=2026-11-14T16:37:35Z",
+      "measure.sh: end load1=3.62 exit=0 at=2026-11-14T16:37:39Z",
+      "measure.sh: start load1=3.62 at=2026-11-14T16:37:39Z",
+      "measure.sh: end load1=3.52 exit=0 at=2026-11-14T16:37:46Z",
+      "measure.sh: start load1=3.52 at=2026-11-14T16:37:46Z",
+      "measure.sh: end load1=3.56 exit=0 at=2026-11-14T16:37:50Z",
+      "measure.sh: start load1=3.56 at=2026-11-14T16:37:50Z",
+      "measure.sh: end load1=3.56 exit=0 at=2026-11-14T16:37:54Z"
+    ],
+    "peak_rss_bytes": 1785856000
+  },
+  "benchmark": "column_decode",
+  "input": {
+    "kind": "column",
+    "items": "values",
+    "slice": "12302019-open",
+    "sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+    "messages": 6125294,
+    "bytes": 206138339,
+    "seed": "the input is a pinned file, and its columns are built from it whole"
+  },
+  "results": [
+    {
+      "case": "gorilla_xor/add_price",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 23999999.96,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.08189,
+        "min_publishable_ns": 416.666667,
+        "calibration_window_ns": 200000167.0
+      },
+      "timer_end_ticks_per_second": 24000000.0,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          28.390125,
+          27.983917
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "add_price",
+        "encoding": "Gorilla XOR on price / 10^4 as a double, blocks of 4,096, one stream",
+        "values": 3153991,
+        "encoded_bytes": 14658242,
+        "items_per_call": 3153991,
+        "calls_per_pass": 1,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 28.059937510988675,
+        "values_per_second": {
+          "median": 112402491.53955273,
+          "mean": 112331692.2930438,
+          "stddev": 2354664.534837181,
+          "cv": 0.020961711577303414
+        },
+        "bytes_per_second_median": 899219932.3164219
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 1.721347484916677,
+        "source_bytes": 25231928,
+        "output_bytes": 14658242,
+        "bits_per_value": 37.18017457881142,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 3153991,
+        "batches": 10,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666667,
+        "significant_figures": 3,
+        "min_ns": 27242666.712071,
+        "max_ns": 28991958.381653,
+        "percentiles": [],
+        "omitted_percentiles": [
+          {
+            "percentile": 50.0,
+            "reason": "5 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 90.0,
+            "reason": "1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.0,
+            "reason": "0.1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.9,
+            "reason": "0.01 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.001 of 10 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "gorilla_xor_l1/add_price",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.0,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.065359,
+        "min_publishable_ns": 416.666667,
+        "calibration_window_ns": 200000250.0
+      },
+      "timer_end_ticks_per_second": 24000000.0,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          39.83675,
+          39.815833
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "add_price",
+        "encoding": "Gorilla XOR on price / 10^4 as a double, 3 vectors of 1,024 evenly spaced through the column, one block each, 12801 encoded bytes in all, decoded in turn",
+        "values": 3072,
+        "encoded_bytes": 12801,
+        "items_per_call": 1024,
+        "calls_per_pass": 8192,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 39.820541482185945,
+        "values_per_second": {
+          "median": 210660319.7415195,
+          "mean": 205299225.79333138,
+          "stddev": 11545764.642904438,
+          "cv": 0.05623871496976426
+        },
+        "bytes_per_second_median": 1685282557.932156
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 1.9198500117178345,
+        "source_bytes": 24576,
+        "output_bytes": 12801,
+        "bits_per_value": 33.3359375,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 16384,
+        "batches": 5120,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666667,
+        "significant_figures": 3,
+        "min_ns": 76833.333333,
+        "max_ns": 112375.0,
+        "percentiles": [
+          {
+            "percentile": 50.0,
+            "value_ns": 78000.0
+          },
+          {
+            "percentile": 90.0,
+            "value_ns": 90708.333333
+          },
+          {
+            "percentile": 99.0,
+            "value_ns": 93458.333333
+          }
+        ],
+        "omitted_percentiles": [
+          {
+            "percentile": 99.9,
+            "reason": "5.12 of 5120 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.512 of 5120 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "store_decode/add_price",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.0,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.065359,
+        "min_publishable_ns": 416.666667,
+        "calibration_window_ns": 200000250.0
+      },
+      "timer_end_ticks_per_second": 24000000.08,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          7.745208,
+          7.516542
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "add_price",
+        "encoding": "the store's add_price chunks from encode_column, PFOR delta with an adaptive scale, zstd where smaller, decoded by decode_column piece by piece",
+        "values": 3153991,
+        "encoded_bytes": 2482969,
+        "items_per_call": 3153991,
+        "calls_per_pass": 1,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 7.493312514270656,
+        "values_per_second": {
+          "median": 420908338.42674416,
+          "mean": 420534822.73132557,
+          "stddev": 3187792.0804915186,
+          "cv": 0.007580328448871781
+        },
+        "bytes_per_second_median": 3367266707.4139533
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 10.161998800629409,
+        "source_bytes": 25231928,
+        "output_bytes": 2482969,
+        "bits_per_value": 6.297973583310796,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 3153991,
+        "batches": 10,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666667,
+        "significant_figures": 3,
+        "min_ns": 7392000.0,
+        "max_ns": 7573291.666667,
+        "percentiles": [],
+        "omitted_percentiles": [
+          {
+            "percentile": 50.0,
+            "reason": "5 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 90.0,
+            "reason": "1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.0,
+            "reason": "0.1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.9,
+            "reason": "0.01 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.001 of 10 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "gorilla_dod/timestamp",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.08,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.08189,
+        "min_publishable_ns": 416.666665,
+        "calibration_window_ns": 200000666.0
+      },
+      "timer_end_ticks_per_second": 23999999.96,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          61.283291,
+          60.319458
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "timestamp",
+        "encoding": "Gorilla delta-of-delta, buckets 16, 19 and 23 bits, blocks of 4,096",
+        "values": 6125294,
+        "encoded_bytes": 12974934,
+        "items_per_call": 6125294,
+        "calls_per_pass": 1,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 60.5567084858194,
+        "values_per_second": {
+          "median": 101149728.84926969,
+          "mean": 100895548.99206993,
+          "stddev": 684737.8249909475,
+          "cv": 0.006786600913829863
+        },
+        "bytes_per_second_median": 809197830.7941575
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 3.776693738866032,
+        "source_bytes": 49002352,
+        "output_bytes": 12974934,
+        "bits_per_value": 16.946039161548818,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 6125294,
+        "batches": 10,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666665,
+        "significant_figures": 3,
+        "min_ns": 60245333.132516,
+        "max_ns": 61311958.128961,
+        "percentiles": [],
+        "omitted_percentiles": [
+          {
+            "percentile": 50.0,
+            "reason": "5 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 90.0,
+            "reason": "1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.0,
+            "reason": "0.1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.9,
+            "reason": "0.01 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.001 of 10 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "pfor_delta/timestamp",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.04,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.068538,
+        "min_publishable_ns": 416.666666,
+        "calibration_window_ns": 200000083.0
+      },
+      "timer_end_ticks_per_second": 24000000.08,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          3.959792,
+          3.896458
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "timestamp",
+        "encoding": "PFOR delta, patched, no scale, blocks of 4,096, the store's pfor_delta options",
+        "values": 6125294,
+        "encoded_bytes": 12878043,
+        "items_per_call": 6125294,
+        "calls_per_pass": 1,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 3.9214165008161217,
+        "values_per_second": {
+          "median": 1562037250.4547524,
+          "mean": 1560056873.0987966,
+          "stddev": 14500597.241565527,
+          "cv": 0.00929491577621941
+        },
+        "bytes_per_second_median": 12496298003.63802
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 3.805108586762756,
+        "source_bytes": 49002352,
+        "output_bytes": 12878043,
+        "bits_per_value": 16.819493725525664,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 6125294,
+        "batches": 10,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666666,
+        "significant_figures": 3,
+        "min_ns": 3863999.99356,
+        "max_ns": 3957291.660071,
+        "percentiles": [],
+        "omitted_percentiles": [
+          {
+            "percentile": 50.0,
+            "reason": "5 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 90.0,
+            "reason": "1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.0,
+            "reason": "0.1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.9,
+            "reason": "0.01 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.001 of 10 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "pfor_dod/timestamp",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.0,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.065359,
+        "min_publishable_ns": 416.666667,
+        "calibration_window_ns": 200000375.0
+      },
+      "timer_end_ticks_per_second": 24000000.0,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          5.71775,
+          5.70775
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "column": "timestamp",
+        "encoding": "PFOR delta-of-delta, patched, no scale, blocks of 4,096",
+        "values": 6125294,
+        "encoded_bytes": 13831749,
+        "items_per_call": 6125294,
+        "calls_per_pass": 1,
+        "against": "the column's own values, bit for bit, before timing and after the timed passes",
+        "matched": true
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 5.659166505211033,
+        "values_per_second": {
+          "median": 1082366820.350552,
+          "mean": 1080776552.7215266,
+          "stddev": 10682321.665242793,
+          "cv": 0.00988393173255231
+        },
+        "bytes_per_second_median": 8658934562.804417
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 3.5427444497438465,
+        "source_bytes": 49002352,
+        "output_bytes": 13831749,
+        "bits_per_value": 18.065090753194866,
+        "note": "the column's values as 8-byte words over its encoded bytes"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_items": 6125294,
+        "batches": 10,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666667,
+        "significant_figures": 3,
+        "min_ns": 5594666.666667,
+        "max_ns": 5711958.333333,
+        "percentiles": [],
+        "omitted_percentiles": [
+          {
+            "percentile": 50.0,
+            "reason": "5 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 90.0,
+            "reason": "1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.0,
+            "reason": "0.1 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.9,
+            "reason": "0.01 of 10 batches lie above it, and publishing needs 10"
+          },
+          {
+            "percentile": 99.99,
+            "reason": "0.001 of 10 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    }
+  ]
+}

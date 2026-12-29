@@ -1,0 +1,250 @@
+{
+  "header": {
+    "schema": 1,
+    "host": "macOS",
+    "measurement": "reported",
+    "statement": "Unpinned. No hardware counters. macOS has no thread pinning, and no unprivileged hardware counters.",
+    "cpu_model": "Apple M4 Max",
+    "kernel": "Darwin 27.2.0",
+    "compiler": "Clang 23.1.4",
+    "compile_flags": "-O3 -DNDEBUG -std=c++23",
+    "build_type": "Release",
+    "sanitizers": "none",
+    "isa": "arm64 baseline, neon kernels",
+    "commit": "ede0176b10bb49e505226285530d0b91a33b4f34",
+    "commit_source": "git",
+    "core": "not-available",
+    "sibling": "not-available",
+    "sibling_busy_percent": "not-available",
+    "second_thread": "not-available",
+    "governor": "not-available",
+    "frequency": "not-available",
+    "turbo": "not-available",
+    "pinning": "not-supported",
+    "counters": "unavailable",
+    "timer": {
+      "source": "mach_absolute_time",
+      "calibrated_against": "CLOCK_MONOTONIC_RAW",
+      "ticks_per_second": 23999999.96,
+      "resolution_ticks": 1,
+      "resolution_ns": 41.666667,
+      "read_cost_ns": 5.067267,
+      "min_publishable_ns": 416.666667,
+      "calibration_window_ns": 200000417.0
+    },
+    "load_lines": [
+      "measure.sh: start load1=3.95 at=2026-11-14T16:37:00Z",
+      "measure.sh: end load1=4.12 exit=0 at=2026-11-14T16:37:06Z",
+      "measure.sh: start load1=3.86 at=2026-11-14T16:37:16Z",
+      "measure.sh: end load1=3.79 exit=0 at=2026-11-14T16:37:24Z"
+    ],
+    "peak_rss_bytes": 416563200
+  },
+  "benchmark": "itch_codec",
+  "input": {
+    "kind": "slice",
+    "slice": "12302019-open",
+    "sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+    "messages": 6125294,
+    "bytes": 206138339,
+    "seed": "the input is a pinned file. Only batch boundaries are seeded, per case"
+  },
+  "results": [
+    {
+      "case": "itch_decode",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 23999999.96,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.067267,
+        "min_publishable_ns": 416.666667,
+        "calibration_window_ns": 200000417.0
+      },
+      "timer_end_ticks_per_second": 24000000.0,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          49.296042,
+          50.600208
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a"
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 48.991166477208026,
+        "messages_per_second": {
+          "median": 125028639.91825265,
+          "mean": 124829613.33130963,
+          "stddev": 799645.1535330461,
+          "cv": 0.006405893058490152
+        },
+        "bytes_per_second_median": 4207666792.839282
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "status": "not-applicable",
+        "reason": "decode only, so nothing is stored"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_messages": 1024,
+        "batches": 59806,
+        "batch_phase_seed": 130816448909017089,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666667,
+        "significant_figures": 3,
+        "min_ns": 5458.333342,
+        "max_ns": 36333.333394,
+        "percentiles": [
+          {
+            "percentile": 50.0,
+            "value_ns": 8541.666681
+          },
+          {
+            "percentile": 90.0,
+            "value_ns": 9083.333348
+          },
+          {
+            "percentile": 99.0,
+            "value_ns": 10625.000018
+          },
+          {
+            "percentile": 99.9,
+            "value_ns": 14416.666691
+          }
+        ],
+        "omitted_percentiles": [
+          {
+            "percentile": 99.99,
+            "reason": "5.9806 of 59806 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    },
+    {
+      "case": "itch_decode_encode",
+      "host": "macOS",
+      "isa": "arm64 baseline, neon kernels",
+      "timer": {
+        "source": "mach_absolute_time",
+        "calibrated_against": "CLOCK_MONOTONIC_RAW",
+        "ticks_per_second": 24000000.04,
+        "resolution_ticks": 1,
+        "resolution_ns": 41.666667,
+        "read_cost_ns": 5.074896,
+        "min_publishable_ns": 416.666666,
+        "calibration_window_ns": 200000083.0
+      },
+      "timer_end_ticks_per_second": 24000000.0,
+      "warmup": {
+        "passes_per_repetition": 2,
+        "first_repetition_pass_ms": [
+          88.143958,
+          87.748208
+        ]
+      },
+      "verification": {
+        "messages": 6125294,
+        "bytes": 206138339,
+        "input_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
+        "reencoded_sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a"
+      },
+      "throughput": {
+        "repetitions": 10,
+        "pass_ms_median": 90.14427100191824,
+        "messages_per_second": {
+          "median": 67949944.78984462,
+          "mean": 67845775.00982472,
+          "stddev": 556573.1791956921,
+          "cv": 0.00820350536367364
+        },
+        "bytes_per_second_median": 2286761868.7560587
+      },
+      "counters": {
+        "cycles": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "instructions": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "branch_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        },
+        "cache_misses": {
+          "status": "unavailable",
+          "reason": "macOS has no unprivileged hardware counters"
+        }
+      },
+      "ratio": {
+        "value": 1.0,
+        "source_bytes": 206138339,
+        "output_bytes": 206138339,
+        "note": "the wire format re-encoded, with no compression yet"
+      },
+      "latency": {
+        "unit": "ns per batch",
+        "batch_messages": 1024,
+        "batches": 59808,
+        "batch_phase_seed": 130816448909017090,
+        "timer_resolution_ns": 41.666667,
+        "min_publishable_ns": 416.666666,
+        "significant_figures": 3,
+        "min_ns": 10666.666649,
+        "max_ns": 48458.333253,
+        "percentiles": [
+          {
+            "percentile": 50.0,
+            "value_ns": 14708.333309
+          },
+          {
+            "percentile": 90.0,
+            "value_ns": 16291.66664
+          },
+          {
+            "percentile": 99.0,
+            "value_ns": 18124.99997
+          },
+          {
+            "percentile": 99.9,
+            "value_ns": 24833.333292
+          }
+        ],
+        "omitted_percentiles": [
+          {
+            "percentile": 99.99,
+            "reason": "5.9808 of 59808 batches lie above it, and publishing needs 10"
+          }
+        ]
+      }
+    }
+  ]
+}

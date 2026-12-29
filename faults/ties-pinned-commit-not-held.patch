@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b168744..0798934 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -924,7 +924,7 @@ def judge(repo, path, name, pins, history):
+             if history:
+                 answer = resolve(repo, commit)
+                 full = answer.commit
+-                held_up.append(unresolved(repo, commit, answer))
++                pass
+             counted = (f"; {len(measured_changes(repo, full, kind))} measured paths changed "
+                        "since" if full else "")
+             counts.append(f"{commit[:12]}{counted}")

@@ -5,7 +5,8 @@
 
 A results file is a claim that a number was measured under stated conditions. This
 checks that the file can back the claim: a header comes first and is complete, the
-host cannot be mistaken, a measurement lock really was held, the input was verified,
+host cannot be mistaken, the build says how it established its commit, a measurement lock
+really was held, the input was verified,
 no latency sits below what the timer can resolve, and on Linux the core's SMT sibling
 was measured and stayed under the limit. It also checks that the file is safe to
 publish, with no path, username or hostname anywhere in it.
@@ -48,6 +49,7 @@ HEADER_FIELDS = (
     "sanitizers",
     "isa",
     "commit",
+    "commit_source",
     "core",
     "sibling",
     "sibling_busy_percent",
@@ -61,6 +63,11 @@ HEADER_FIELDS = (
     "load_lines",
     "peak_rss_bytes",
 )
+# How the build established its commit (review RA-5): "git" when git named it and compared the
+# tracked files with it, "export" when an exported tree's COMMIT file named it, so that a tree
+# not compared with git is not taken for a known clean one. run_bench.py writes it since RA-5,
+# and every file in results/bench/ has carried it since the freeze's files replaced the older ones.
+COMMIT_SOURCES = ("git", "export")
 TIMER_FIELDS = ("source", "calibrated_against", "ticks_per_second", "resolution_ns",
                 "read_cost_ns", "min_publishable_ns")
 COUNTER_FIELDS = ("cycles", "instructions", "branch_misses", "cache_misses")
@@ -157,6 +164,10 @@ def check_header(header, top_keys):
                 problems.append(f"header.timer: missing field '{field}'")
     elif "timer" in header:
         problems.append("header.timer: not an object")
+    if "commit_source" in header and header["commit_source"] not in COMMIT_SOURCES:
+        problems.append(f"header.commit_source: {header['commit_source']!r}, and a build "
+                        "establishes its commit by git or by an export's COMMIT file, 'git' or "
+                        "'export'")
     if header.get("schema", SCHEMA) != SCHEMA:
         problems.append(f"header.schema: expected {SCHEMA}")
     return problems
@@ -185,6 +196,8 @@ def check_load_lines(header, case_count):
     if "load_lines" in header and not lines:
         return ["header.load_lines: no load lines, so this is iteration-only, "
                 "not a reported result"]
+    if "load_lines" in header and not isinstance(lines, list):
+        return [f"header.load_lines: not a list of measure.sh load lines: {lines!r}"]
     if not isinstance(lines, list):
         return []
     problems = []
@@ -266,32 +279,33 @@ def check_macos(document):
     return problems
 
 
-def check_sibling(header, cases):
-    """The SMT sibling, measured across every case and under the limit in each."""
-    if "sibling_busy_percent" not in header:
+def check_sibling(header, cases, field="sibling_busy_percent", core=LINUX_CORE):
+    """The SMT sibling, measured across every case and under the limit in each. `field` and
+    `core` name a second pinned CPU, whose sibling is held to the same rule."""
+    if field not in header:
         return []  # Named among the missing header fields.
-    block = header["sibling_busy_percent"]
+    block = header[field]
     if not isinstance(block, dict) or not isinstance(block.get("cases"), dict):
-        return ["header.sibling_busy_percent: Linux must measure it, case by case"]
+        return [f"header.{field}: Linux must measure it, case by case"]
     problems = []
     sibling = block.get("sibling")
-    if block.get("core") != LINUX_CORE:
-        problems.append(f"header.sibling_busy_percent: core {block.get('core')} is not the "
-                        f"pinned core {LINUX_CORE}")
-    if not is_number(sibling) or sibling == LINUX_CORE:
-        problems.append(f"header.sibling_busy_percent: {sibling} is not a sibling of the core")
+    if block.get("core") != core:
+        problems.append(f"header.{field}: core {block.get('core')} is not the "
+                        f"pinned core {core}")
+    if not is_number(sibling) or sibling == core:
+        problems.append(f"header.{field}: {sibling} is not a sibling of the core")
     if not block.get("method") or not block.get("topology"):
-        problems.append("header.sibling_busy_percent: no method, or no topology file")
+        problems.append(f"header.{field}: no method, or no topology file")
     measured = block["cases"]
     for case in cases:
         if case not in measured:
-            problems.append(f"header.sibling_busy_percent: no reading for {case}")
+            problems.append(f"header.{field}: no reading for {case}")
     for case, value in measured.items():
         if not is_number(value) or not 0 <= value <= 100:
-            problems.append(f"header.sibling_busy_percent: {case} reads {value!r}, which is not "
+            problems.append(f"header.{field}: {case} reads {value!r}, which is not "
                             "a percentage")
         elif value > SIBLING_BUSY_LIMIT_PERCENT:
-            problems.append(f"header.sibling_busy_percent: {case} reads {value}%, over the "
+            problems.append(f"header.{field}: {case} reads {value}%, over the "
                             f"{SIBLING_BUSY_LIMIT_PERCENT}% limit")
     return problems
 

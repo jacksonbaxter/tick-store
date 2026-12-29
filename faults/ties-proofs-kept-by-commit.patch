@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b9ee634..7b61b16 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -825,7 +825,7 @@ def key_problems(repo, document, kind, specs):
+             now = kind.content_key(repo)
+         except RuntimeError as error:
+             raise Refusal(f"cannot read the content key of HEAD's tree: {error}") from None
+-        if stored == now:
++        if stored == now or document.get("source_commit") == prove_checks.source_commit(repo):
+             matched = stored
+         else:
+             problems.append(f"made at content key {prove_checks.short_key(stored)}, and HEAD's "

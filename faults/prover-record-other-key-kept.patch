@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 42c9ed4..268f209 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4136,7 +4136,7 @@ def load_record(key):
+     if OUTPUT.exists():
+         document = json.loads(OUTPUT.read_text())
+         if (isinstance(document, dict) and document.get("schema") == SCHEMA
+-                and document.get("content_key") == key):
++                and "content_key" in document):
+             return document
+     return {}
+ 

@@ -8,15 +8,23 @@ Each stop condition is shown firing, and swap-out alone, however fast and howeve
 swap device, is shown not stopping a run: "The guard's swap rule" in docs/NOTES.md.
 """
 
+import io
+import json
+import os
+import shutil
 import signal
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from compare import swap  # noqa: E402
+from compare import guard, swap  # noqa: E402
 from compare.guard import (GIB, PAGE_BYTES, SAMPLE_SECONDS, SWAP_EXHAUSTED_FRACTION,  # noqa: E402
                            SWAP_STRIKES, HostSample, Limits, breach, exhausted_floor_bytes,
                            parse_meminfo, parse_status, rates, session_of, swap_exhausted,
@@ -42,7 +50,7 @@ def replay(samples):
     strikes = 0
     last = None
     for index, sample in enumerate(samples):
-        swap_in, _ = rates(sample, last)
+        swap_in, _ = rates(sample, last, SAMPLE_SECONDS)
         last = sample
         reason, strikes = breach(sample, swap_in, strikes, LIMITS)
         if reason:
@@ -140,9 +148,100 @@ class Breach(unittest.TestCase):
     def test_the_rate_splits_in_from_out(self):
         before = host(swap_in=10, swap_out=100)
         after = host(swap_in=12, swap_out=600)
-        self.assertEqual(rates(after, before),
+        self.assertEqual(rates(after, before, SAMPLE_SECONDS),
                          (2 * PAGE_BYTES / SAMPLE_SECONDS, 500 * PAGE_BYTES / SAMPLE_SECONDS))
-        self.assertEqual(rates(after, None), (0.0, 0.0))
+        self.assertEqual(rates(after, None, None), (0.0, 0.0))
+
+    def test_the_rate_is_over_the_time_between_the_samples(self):
+        # Review F-15: a sample comes SAMPLE_SECONDS after the last one's end, so the time
+        # between two is longer, and a rate over the nominal 2 s overstates it.
+        args = SimpleNamespace(min_available_gib=3, min_free_disk_gib=50, command=["true"],
+                               watch="unused")
+        watcher = guard.Guard(args)
+        samples = iter([host(swap_in=0), host(swap_in=1000)])
+        with (mock.patch.object(guard, "read_host", lambda watch: next(samples)),
+              mock.patch.object(watcher, "note_processes", return_value=0)):
+            watcher.take_sample(1, io.StringIO(), 10.0)
+            watcher.take_sample(1, io.StringIO(), 12.5)
+        self.assertEqual(watcher.swap_in_peak, 1000 * PAGE_BYTES / 2.5)
+
+
+class StopPath(unittest.TestCase):
+    """The guard's stop path end to end (review F-9): a breach sends the command's session
+    SIGTERM, the command dies well inside the grace period, and the guard exits 70 with a report
+    that says why and how the command ended."""
+
+    def setUp(self):
+        scratch = REPO_ROOT / "build"
+        scratch.mkdir(exist_ok=True)
+        self.directory = Path(tempfile.mkdtemp(dir=scratch, prefix="test_guard_"))
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        # Guard.run takes SIGTERM and SIGINT for itself; give them back after the test.
+        for number in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+
+    def guard_run(self, child, min_available_gib):
+        argv = ["--report", str(self.directory / "guard.json"),
+                "--samples", str(self.directory / "guard.csv"), "--watch", str(self.directory),
+                "--min-available-gib", str(min_available_gib), "--",
+                sys.executable, "-c", child]
+        started = time.monotonic()
+        code = guard.Guard(guard.parse_arguments(argv)).run()
+        seconds = time.monotonic() - started
+        report = json.loads((self.directory / "guard.json").read_text(encoding="utf-8"))
+        return code, seconds, report
+
+    def assert_stopped(self, code, seconds, report):
+        self.assertEqual(code, guard.EXIT_GUARD_FIRED)
+        self.assertTrue(report["guard_fired"])
+        self.assertIn("MemAvailable", report["guard_reason"])
+        self.assertEqual(report["exit"], {"code": None, "signal": "SIGTERM"})
+        self.assertLess(seconds, guard.TERM_GRACE_SECONDS / 6)
+
+    def test_a_breach_stops_the_session_and_the_guard_exits_70(self):
+        # The host's readings are faked, so this runs on every host; the session is real.
+        def alive(session):
+            try:
+                os.kill(session, 0)
+            except ProcessLookupError:
+                return []
+            return [session]
+
+        low = host(available=int(2.5 * GIB))  # Under the 3 GiB floor, over the 2 GiB hard one.
+        with (mock.patch.object(guard, "read_host", lambda watch: low),
+              mock.patch.object(guard, "session_members", alive)):
+            code, seconds, report = self.guard_run("import time; time.sleep(20)", 3)
+        self.assert_stopped(code, seconds, report)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the guard reads /proc: Linux only")
+    def test_on_linux_a_real_breach_stops_the_whole_session(self):
+        # Nothing faked: MemAvailable is under a floor of 100,000 GiB on any host. The command
+        # starts a second process in its session, and both must be gone. The guard's readings
+        # are the host's own, held back only until that second process exists: at debian's
+        # first run the guard fired before the command had started it.
+        pids = self.directory / "pids"
+        child = ("import os, subprocess, sys, time\n"
+                 "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+                 f"open({str(pids)!r} + '.tmp', 'w').write(f'{{os.getpid()}} {{p.pid}}')\n"
+                 f"os.rename({str(pids)!r} + '.tmp', {str(pids)!r})\n"
+                 "time.sleep(600)\n")
+        real_read_host = guard.read_host
+
+        def read_host_once_started(watch):
+            deadline = time.monotonic() + 10
+            while not pids.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            return real_read_host(watch)
+
+        with mock.patch.object(guard, "read_host", read_host_once_started):
+            code, seconds, report = self.guard_run(child, 100_000)
+        self.assert_stopped(code, seconds, report)
+        session, _ = (int(pid) for pid in pids.read_text().split())
+        deadline = time.monotonic() + 10
+        while guard.session_members(session) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(guard.session_members(session), [])
+        self.assertTrue(any(name.split()[0] == str(session) for name in report["processes"]))
 
 
 class ProcFiles(unittest.TestCase):

@@ -9,10 +9,24 @@ on Linux for every target whose decode reaches the AVX2 kernels or that verifies
 runs the SSE4.2 kernel there, since the Mac can run neither.
 This refuses a file that leaves a target out, a clean run shorter than 1,800 s, a run whose own
 final lines disagree with its numbers, a run looser than the targets' memory caps, and summary
-counts that are not the runs'. A run that was not clean may stop early, but must say what it
-found; RESULTS.md's Targets block then reads it as missed, never as met.
+counts that are not the runs'. A run is scripts/fuzz_g3.py's three parts: the replay of every
+saved corpus input and seed, which must have run them all clean; their merge, in one attempt,
+since a second means an input crashed it; and the timed run on the merged set, at least
+1,800 s by its own clock, split where its first new input ran. A run that was not clean may stop early, but must say what it
+found; RESULTS.md's Targets block then reads it as missed, never as met. One stopped by its replay
+or merge carries that part's command, as the launcher writes it, held to the caps but to no time
+budget, since the timed part never ran.
 
 It also refuses anything not safe to publish, with check_results.py's rules.
+
+A file holds for the code it was made at and no later: it is refused once anything a fuzz binary
+is built from or launched with, TIED_PATHS, differs from the file's commit, committed or not.
+That needs the commit in git's history. Where there is none, an exported tree or a clone too
+shallow to hold it, the file is not judged: it exits EXIT_UNJUDGED and says why, which
+render_results.py passes on and scripts/check.sh reports as a skip, a failure under --no-skips.
+A full clone that holds no such commit refuses the file: the commit was made up or rebased away.
+The three parts must also run on the launcher's folders: the merge merges the replay's folders
+into one of its own, and the timed run starts from that one alone.
 
 Standard library only. tests/scripts/test_check_fuzz.py shows each rule failing on an injected
 fault.
@@ -21,6 +35,7 @@ fault.
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,10 +46,20 @@ import check_results  # noqa: E402
 
 DEFAULT_CMAKE = REPO_ROOT / "fuzz" / "CMakeLists.txt"
 
-SCHEMA = "tick-store-fuzz-1"
+SCHEMA = "tick-store-fuzz-2"
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
+# The file is valid, but git cannot say whether the fuzzed code changed after its commit.
+EXIT_UNJUDGED = 3
+
+# What a fuzz binary is built from or launched with: the sources and headers, the targets, their
+# oracles and seed generator, the CMake files and presets, fuzz/launch.txt's flags and folders,
+# and the G-3 launcher. fuzz/'s prose is not. A file is refused once any of these differs from
+# its commit. scripts/check.sh is not here: its fuzz steps read fuzz/launch.txt.
+TIED_PATHS = ("src", "include", "fuzz", "cmake", "CMakeLists.txt", "CMakePresets.json",
+              "scripts/fuzz_g3.py")
+NOT_TIED = (":(exclude)fuzz/*.md",)
 
 # G-3's 30 minutes. The file states it too, and may not state less.
 REQUIRED_SECONDS = 1800
@@ -73,6 +98,13 @@ RUN_FIELDS = ("target", "host", "commit", "kernel_level", "seconds", "wall_secon
               "exec_per_second", "coverage", "corpus", "peak_rss_mb", "clean", "exit_code",
               "findings", "final_status_line", "done_line", "final_stats", "command")
 FINDING_KINDS = ("crash", "timeout", "oom", "leak", "other")
+REPLAY_FIELDS = ("command", "inputs", "runs", "seconds", "exit_code", "clean", "findings",
+                 "done_line")
+MERGE_FIELDS = ("command", "inputs_kept", "attempts", "seconds", "exit_code", "clean",
+                "findings")
+TIMED_FIELDS = ("seconds_before_first_new_input", "seconds_after_first_new_input")
+# How far the launcher's clock and the meta file's whole-second epochs may differ.
+CLOCK_SLACK_SECONDS = 2
 SUMMARY_FIELDS = ("targets_required", "targets_clean", "shortest_seconds")
 
 FUZZER = re.compile(r"^\s*tick_store_add_fuzzer\(\s*(\w+)\s*\)", re.MULTILINE)
@@ -82,6 +114,11 @@ STATUS = re.compile(r"^#(\d+)\s+DONE\s+cov: (\d+) ft: (\d+) corp: (\d+)/\S+ .*rs
 
 def is_number(value):
     return check_results.is_number(value)
+
+
+def is_count(value):
+    """A whole number, and not a boolean, which Python counts as one (review RG-12)."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def targets_in(cmake):
@@ -140,12 +177,15 @@ def check_header(header, top_keys, path, targets):
     return problems
 
 
-def check_command(where, command):
-    problems = []
+def check_caps(where, command):
     words = str(command).split()
-    for flag in REQUIRED_FLAGS:
-        if flag not in words:
-            problems.append(f"{where}.command: no {flag}, so it is not the targets' run")
+    return [f"{where}.command: no {flag}, so it is not the targets' run"
+            for flag in REQUIRED_FLAGS if flag not in words]
+
+
+def check_command(where, command):
+    problems = check_caps(where, command)
+    words = str(command).split()
     budget = [word for word in words if word.startswith("-max_total_time=")]
     if len(budget) != 1 or not budget[0].split("=", 1)[1].isdigit() or \
             int(budget[0].split("=", 1)[1]) < REQUIRED_SECONDS:
@@ -191,6 +231,115 @@ def check_clean(where, run):
     return problems
 
 
+def max_len_of(command):
+    found = [word for word in str(command).split() if word.startswith("-max_len=")]
+    return found[0] if len(found) == 1 else None
+
+
+def check_part_command(where, command, flag, timed_command):
+    problems = []
+    words = str(command).split()
+    if flag not in words:
+        problems.append(f"{where}.command: no {flag}")
+    for required in REQUIRED_FLAGS:
+        if required not in words:
+            problems.append(f"{where}.command: no {required}, so it is not the targets' run")
+    if any(word.startswith("-max_total_time=") for word in words):
+        problems.append(f"{where}.command: a time budget, so it may not run every input")
+    if max_len_of(command) is None or max_len_of(command) != max_len_of(timed_command):
+        problems.append(f"{where}.command: its -max_len is not the timed run's")
+    return problems
+
+
+def folders_of(command):
+    """The folders a part's command gives the fuzz binary: the words after it that are no flag."""
+    words = str(command).split()
+    binary = next((index for index, word in enumerate(words)
+                   if Path(word).name.startswith("fuzz_")), None)
+    if binary is None:
+        return []
+    return [word for word in words[binary + 1:] if not word.startswith("-")]
+
+
+def check_folders(where, replay_command, merge_command, timed_command):
+    """The parts ran on the folders the launcher gives them: the merge merged the folders the
+    replay ran, into a folder of its own, and the timed run started from that folder alone
+    (review RG-7)."""
+    problems = []
+    replayed, merged, timed = (folders_of(command) for command in
+                               (replay_command, merge_command, timed_command))
+    if not replayed or merged[1:] != replayed:
+        problems.append(f"{where}.merge.command: it merged {' '.join(merged[1:]) or 'nothing'}, "
+                        f"not the replay's {' '.join(replayed) or 'nothing'}")
+    if not merged or timed != merged[:1]:
+        problems.append(f"{where}.command: the timed run started from {' '.join(timed) or 'nothing'}"
+                        f", not the merge's set alone, {' '.join(merged[:1]) or 'nothing'}")
+    return problems
+
+
+def check_phases(where, run):
+    """A clean run's replay ran every input clean, its merge took one attempt, and its timed
+    part, before and after its first new input, is the run's own time and at least G-3's."""
+    problems = []
+    replay, merge, timed = run.get("replay"), run.get("merge"), run.get("timed")
+    for name, part, fields in (("replay", replay, REPLAY_FIELDS), ("merge", merge, MERGE_FIELDS),
+                               ("timed", timed, TIMED_FIELDS)):
+        if not isinstance(part, dict) or any(field not in part for field in fields):
+            problems.append(f"{where}.{name}: missing, or without {', '.join(fields)}")
+    if problems:
+        return problems
+    for name, part, flag in (("replay", replay, "-runs=0"), ("merge", merge, "-merge=1")):
+        if part["exit_code"] != 0 or part["clean"] is not True or part["findings"]:
+            problems.append(f"{where}.{name}: not clean, so the timed run cannot be")
+        if not is_number(part["seconds"]) or part["seconds"] < 0:
+            problems.append(f"{where}.{name}.seconds: not a time")
+        problems += check_part_command(f"{where}.{name}", part["command"], flag, run["command"])
+    done = DONE.match(str(replay["done_line"]))
+    if not is_count(replay["inputs"]) or replay["inputs"] < 1 or done is None or \
+            not is_count(replay["runs"]) or int(done[1]) != replay["runs"] or \
+            replay["runs"] < replay["inputs"]:
+        problems.append(f"{where}.replay: its Done line does not run each of its "
+                        f"{replay['inputs']} inputs")
+    if not is_count(merge["attempts"]) or merge["attempts"] != 1:
+        problems.append(f"{where}.merge.attempts: {merge['attempts']}; libFuzzer starts its "
+                        "merge again only past an input that crashed it")
+    if not is_count(merge["inputs_kept"]) or merge["inputs_kept"] < 1 or \
+            is_count(replay["inputs"]) and merge["inputs_kept"] > replay["inputs"]:
+        problems.append(f"{where}.merge.inputs_kept: {merge['inputs_kept']} is not a set of the "
+                        "replayed inputs")
+    problems += check_folders(where, replay["command"], merge["command"], run["command"])
+    before, after = timed["seconds_before_first_new_input"], timed["seconds_after_first_new_input"]
+    if not is_number(before) or not is_number(after) or before < 0 or after < 0:
+        problems.append(f"{where}.timed: not two times")
+        return problems
+    if before + after < REQUIRED_SECONDS:
+        problems.append(f"{where}.timed: {before} s before its first new input and {after} s "
+                        f"after, {before + after:.1f} s, under the {REQUIRED_SECONDS} s G-3 asks "
+                        "for")
+    if is_number(run["wall_seconds"]) and \
+            abs(before + after - run["wall_seconds"]) > CLOCK_SLACK_SECONDS:
+        problems.append(f"{where}.timed: {before + after:.1f} s is not the run's "
+                        f"{run['wall_seconds']} s")
+    return problems
+
+
+def failed_part(run):
+    """The replay or merge that stopped a run that was not clean, if the run carries that part's
+    command as its own: the launcher writes it so and never starts the timed part. That command
+    has no time budget, so the run is held to the caps alone, and read as missed (review RG-1)."""
+    if run.get("clean") is not False or "timed" in run:
+        return None
+    words = str(run.get("command")).split()
+    for name in ("replay", "merge"):
+        part = run.get(name)
+        if not isinstance(part, dict) or part.get("clean") is True:
+            continue
+        part_words = str(part.get("command")).split()
+        if part_words and words[-len(part_words):] == part_words:
+            return name
+    return None
+
+
 def check_runs(document, header):
     problems = []
     runs = document.get("runs")
@@ -223,9 +372,14 @@ def check_runs(document, header):
             problems.append(f"{where}: a second run of {run['target']} on {host} at "
                             f"{run['kernel_level']}")
         seen.add(key)
-        problems += check_command(where, run["command"])
+        if failed_part(run) is None:
+            problems += check_command(where, run["command"])
+        else:
+            problems += check_caps(where, run["command"])
         if run["clean"] is True:
             problems += check_clean(where, run)
+            if header.get("schema") == SCHEMA:
+                problems += check_phases(where, run)
         elif run["clean"] is False:
             findings = run["findings"]
             if not isinstance(findings, list) or not findings or not all(
@@ -305,11 +459,75 @@ def check_file(path, targets):
     return check_document(document, top_keys, path, targets)
 
 
+def git(repo, *arguments):
+    return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True,
+                          check=False)
+
+
+def history_problem(repo, commit):
+    """Why git here cannot compare the tree with the commit, or None if it can."""
+    top = git(repo, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != Path(repo).resolve():
+        return (f"{Path(repo).name} is not a git checkout, as an exported tree is not, so there "
+                "is no history to compare with")
+    if git(repo, "cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        return (f"{commit[:12]} is not in this checkout's history, as in a shallow clone; fetch "
+                "it whole")
+    return None
+
+
+def missing_from_full_history(repo, commit):
+    """A refusal if this checkout is a full clone and holds no such commit: one made up, or
+    rebased away. Only a shallow clone may lack the commit and leave the file unjudged (review
+    RG-11)."""
+    top = git(repo, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != Path(repo).resolve():
+        return None
+    shallow = git(repo, "rev-parse", "--is-shallow-repository")
+    if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+        return None
+    if git(repo, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0:
+        return None
+    return (f"{commit[:12]} is in no commit of this checkout's full history: made up, or "
+            "rebased away; a file names the commit it was made at")
+
+
+def tied_changes(repo, commit):
+    """Every tied file that differs from the commit in the tree, committed or not, or new."""
+    changed = git(repo, "diff", "--name-only", commit, "--", *TIED_PATHS, *NOT_TIED)
+    new = git(repo, "ls-files", "--others", "--exclude-standard", "--", *TIED_PATHS, *NOT_TIED)
+    for done in (changed, new):
+        if done.returncode != 0:
+            raise OSError(f"git: {done.stderr.strip()}")
+    return sorted(set(changed.stdout.split()) | set(new.stdout.split()))
+
+
+def check_tie(commit, repo):
+    """(problems, unjudged, note) for a file whose content is valid."""
+    problems = []
+    reason = history_problem(repo, commit)
+    if reason:
+        missing = missing_from_full_history(repo, commit)
+        if missing:
+            return problems + [missing], None, None
+        return problems, (f"could not judge whether the fuzzed code changed after "
+                          f"{commit[:12]}: {reason}"), None
+    changed = tied_changes(repo, commit)
+    if changed:
+        shown = ", ".join(changed[:8]) + (f" and {len(changed) - 8} more" if len(changed) > 8
+                                          else "")
+        problems.append(f"the fuzzed code changed after {commit[:12]}, the file's commit: "
+                        f"{shown}. Run G-3 again at this code")
+    return problems, None, f"tied: nothing fuzzed changed since {commit[:12]}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Validate the G-3 fuzzing results file.")
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--cmake", type=Path, default=DEFAULT_CMAKE,
                         help="the fuzz/CMakeLists.txt whose targets the file must cover")
+    parser.add_argument("--repo", type=Path, default=REPO_ROOT,
+                        help="the checkout whose code the file must still be the code of")
     args = parser.parse_args(argv)
     try:
         targets = targets_in(args.cmake)
@@ -319,16 +537,28 @@ def main(argv=None):
     if not targets:
         print(f"check_fuzz: {args.cmake.name} defines no fuzz targets", file=sys.stderr)
         return EXIT_USAGE
-    failed = False
+    failed = unjudged = False
     for path in args.files:
         problems = check_file(path, targets)
+        reason = note = None
+        if not problems:
+            commit = json.loads(path.read_text(encoding="utf-8"))["header"]["commit"]
+            try:
+                problems, reason, note = check_tie(commit, args.repo)
+            except OSError as error:
+                problems = [f"cannot compare with {commit[:12]}: {error}"]
         if problems:
             failed = True
             for problem in problems:
                 print(f"{path.name}: {problem}", file=sys.stderr)
+        elif reason:
+            unjudged = True
+            print(f"{path.name}: {reason}", file=sys.stderr)
         else:
-            print(f"{path.name}: ok")
-    return EXIT_INVALID if failed else EXIT_OK
+            print(f"{path.name}: ok, {note}")
+    if failed:
+        return EXIT_INVALID
+    return EXIT_UNJUDGED if unjudged else EXIT_OK
 
 
 if __name__ == "__main__":

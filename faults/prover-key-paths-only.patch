@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 9c103c9..32eb633 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -3626,7 +3626,7 @@ def content_key(root=None, commit="HEAD"):
+     commits with the same tree have the same key."""
+     digest = hashlib.sha256()
+     for mode, blob, path in keyed_files(root, commit):
+-        digest.update(mode + b" " + blob + b" " + path + b"\0")
++        digest.update(mode + b" " + path + b"\0")
+     return f"sha256:{digest.hexdigest()}"
+ 
+ 

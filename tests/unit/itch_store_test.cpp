@@ -4,6 +4,7 @@
 
 #include "itch_fixtures.hpp"
 #include "itch_store_fixture.hpp"
+#include "recording_file_ops.hpp"
 #include "scratch_dir.hpp"
 #include "stub_fixture.hpp"
 #include "test_bytes.hpp"
@@ -24,8 +25,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <span>
@@ -731,6 +734,16 @@ TEST(ItchStoreSegments, RandomAccessToAnySegmentGivesWhatTheSequentialReadGives)
     EXPECT_FALSE(records.seek(*reader, reader->segment_count()).has_value());
 }
 
+// The header says a reader before any seek is a segment of no records (review R-2).
+TEST(ItchStoreSegments, AReaderBeforeAnySeekIsASegmentOfNoRecords) {
+    SegmentReader records;
+    for (int twice = 0; twice < 2; ++twice) {
+        const auto next = records.next();
+        ASSERT_TRUE(next.has_value()) << to_string(next.error());
+        EXPECT_FALSE(next->has_value());
+    }
+}
+
 TEST(ItchStoreSegments, AddPriceIsGroupedByLocateAndSideAndAddSharesByLocate) {
     const std::vector<itch::Message> messages{
         test::add(2, 1, 1, "B", 'S', 30, 3), test::add(1, 2, 2, "A", 'B', 10, 1),
@@ -786,6 +799,71 @@ TEST(ItchStoreWriter, RefusesWhatNoFileHolds) {
     EXPECT_EQ(records->size(), 1U);
 }
 
+// The builder learns a segment's stocks into the writer's symbol table only when the
+// segment is written, so a writer moved between append() and finish() must still write
+// them into its own table (review C-1).
+TEST(ItchStoreWriter, AWriterMovedWithASegmentOpenWritesItsStocks) {
+    auto writer = ItchStoreWriter::in_memory({.segment_records = 8});
+    ASSERT_TRUE(writer.has_value());
+    ASSERT_TRUE(writer->append(test::add(7, 1, 100, "AAPL")).has_value());
+    ItchStoreWriter moved = std::move(*writer);
+    ASSERT_TRUE(moved.finish({}).has_value());
+    const Bytes file = moved.take_bytes();
+    auto reader = ItchStoreReader::open_bytes(file);
+    ASSERT_TRUE(reader.has_value()) << to_string(reader.error());
+    ASSERT_NE(reader->symbols().find(7), nullptr);
+    EXPECT_EQ(*reader->symbols().find(7), test::stock_of("AAPL"));
+    const auto records = test::all_payloads(file);
+    ASSERT_TRUE(records.has_value()) << to_string(records.error());
+    const std::vector<itch::Message> want{test::add(7, 1, 100, "AAPL")};
+    EXPECT_EQ(*records, payloads_of(want));
+}
+
+// A failed segment write is fatal, as the header says: every later append and the finish
+// return it, and nothing is published (review C-2). Twenty raw records of 65,535 bytes
+// that zstd cannot shrink make a raw_bytes block over the container writer's 1 MiB
+// buffer, so its first write is made while the segment is written, and that one fails.
+TEST(ItchStoreWriter, AFailedSegmentWriteIsFatal) {
+    constexpr std::uint32_t kRecords = 20;
+    std::vector<Bytes> payloads;
+    std::uint64_t state = 0x9E3779B97F4A7C15ULL;
+    for (std::uint32_t r = 0; r < kRecords; ++r) {
+        Bytes payload(itch::kMaxPayloadSize);
+        payload[0] = std::byte{'z'};
+        for (std::size_t i = 1; i < payload.size(); ++i) {
+            state ^= state << 13U;
+            state ^= state >> 7U;
+            state ^= state << 17U;
+            payload[i] = static_cast<std::byte>(state & 0xFFU);
+        }
+        payloads.push_back(std::move(payload));
+    }
+    const tick_store::test::ScratchDir dir;
+    const auto path = dir / "store.tsc";
+    test::RecordingFileOps ops;
+    ops.fail_on("write", EIO);
+    auto writer = ItchStoreWriter::create(path, Durability::page_cache,
+                                          {.segment_records = kRecords}, ops);
+    ASSERT_TRUE(writer.has_value()) << to_string(writer.error());
+    for (std::uint32_t r = 0; r + 1 < kRecords; ++r) {
+        ASSERT_TRUE(writer->append(itch::RawMessage{.bytes = payloads[r]}).has_value());
+    }
+    const auto failed = writer->append(itch::RawMessage{.bytes = payloads.back()});
+    ASSERT_FALSE(failed.has_value());
+    EXPECT_EQ(ops.count("write"), 1);
+    EXPECT_FALSE(std::filesystem::exists(dir / "store.tsc.partial"));
+
+    // The record after the failure is refused with the same error, and so is finish().
+    const auto after = writer->append(test::add(1, 1, 1));
+    ASSERT_FALSE(after.has_value()) << "an append after a failed segment write succeeded";
+    EXPECT_EQ(after.error(), failed.error());
+    const auto finished = writer->finish({});
+    ASSERT_FALSE(finished.has_value());
+    EXPECT_EQ(finished.error(), failed.error());
+    EXPECT_FALSE(std::filesystem::exists(path));
+    EXPECT_EQ(ops.count("rename"), 0);
+}
+
 TEST(ItchStoreWriter, TheCreateErrorNamesTheContainersFailure) {
     const tick_store::test::ScratchDir dir;
     const auto refused =
@@ -822,6 +900,32 @@ TEST(ItchStoreSizes, EveryByteOfTheFileIsCountedOnce) {
     EXPECT_EQ(sizes.column_values[0], tick_store::test::kSourceRecordCount);
     EXPECT_EQ(sizes.tail_section_bytes, 4U);
     EXPECT_EQ(sizes.store_section_bytes, kStoreSectionSize);
+}
+
+// The one column whose count the records do not hold to a constant a record (review C-4):
+// raw_bytes takes up to 65,535 bytes a raw record, and zstd can store a run of one byte at
+// thousands to one. Every other column's count is fixed by the type column, a fixed
+// number of values a record. Sixteen raw records of 65,535 bytes of one value make a file of 666
+// bytes whose raw_bytes column the reader holds as 16 x 65,535 values of 8 bytes, 8,388,480
+// bytes, 12,595 to 1: what the records allow, and what docs/store.md's worst case counts.
+TEST(ItchStoreSizes, RawBytesAreBoundedByTheirRecordsNotByTheFile) {
+    constexpr std::uint32_t kRecords = 16;
+    const Bytes payload(itch::kMaxPayloadSize, std::byte{'z'});
+    std::vector<itch::Message> messages;
+    messages.reserve(kRecords);
+    for (std::uint32_t r = 0; r < kRecords; ++r) {
+        messages.emplace_back(itch::RawMessage{.bytes = payload});
+    }
+    const Bytes file = test::store_of_messages(messages, kRecords);
+    auto reader = ItchStoreReader::open_bytes(file);
+    ASSERT_TRUE(reader.has_value());
+    const auto columns = reader->read_columns(0);
+    ASSERT_TRUE(columns.has_value());
+    const std::uint64_t raw_values = (*columns)[Column::raw_bytes].size();
+    EXPECT_EQ(raw_values, std::uint64_t{kRecords} * itch::kMaxPayloadSize);
+    const std::uint64_t held = raw_values * sizeof(std::uint64_t);
+    EXPECT_LT(file.size(), 1024U);
+    EXPECT_GT(held / file.size(), 10'000U) << file.size() << " bytes hold " << held;
 }
 
 }  // namespace

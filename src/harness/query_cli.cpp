@@ -212,7 +212,9 @@ private:
     return out;
 }
 
-[[nodiscard]] std::optional<std::int64_t> integer(const JsonObject& request, std::string_view key) {
+// A request's integer field: nullopt if absent, an error if present as anything but an integer.
+[[nodiscard]] std::expected<std::optional<std::int64_t>, std::string> integer(
+    const JsonObject& request, std::string_view key) {
     const auto at = request.find(key);
     if (at == request.end()) {
         return std::nullopt;
@@ -220,7 +222,7 @@ private:
     if (const auto* value = std::get_if<std::int64_t>(&at->second)) {
         return *value;
     }
-    return std::nullopt;
+    return std::unexpected(std::format("{} must be an integer", key));
 }
 
 [[nodiscard]] std::string text(const JsonObject& request, std::string_view key) {
@@ -351,6 +353,14 @@ private:
         quit = true;
         return head + "}";
     }
+    // An unknown or missing kind is told the kinds before anything about its fields (review
+    // RD-1, RR-1).
+    constexpr std::string_view kKinds =
+        "kind must be rows, minute_aggregate, column_sum, busiest_locate or quit";
+    if (kind != "rows" && kind != "minute_aggregate" && kind != "column_sum" &&
+        kind != "busiest_locate") {
+        return fail(kKinds);
+    }
     // With "ack": true, a line goes out as soon as the engine has the answer in memory, before
     // the digest is made, so a caller can stop its clock where the other systems' clocks stop:
     // with the answer in hand, and its digest still to make.
@@ -365,9 +375,22 @@ private:
                 << std::flush;
         }
     };
-    const auto start = integer(*request, "start_ns").value_or(0);
-    const auto end = integer(*request, "end_ns").value_or(0);
-    const auto locate = integer(*request, "locate").value_or(-1);
+    const auto start_field = integer(*request, "start_ns");
+    const auto end_field = integer(*request, "end_ns");
+    const auto locate_field = integer(*request, "locate");
+    for (const auto* field : {&start_field, &end_field, &locate_field}) {
+        if (!field->has_value()) {
+            return fail(field->error());
+        }
+    }
+    // Each kind that reads a window is not given one by default.
+    const bool windowed = kind == "rows" || kind == "minute_aggregate" || kind == "busiest_locate";
+    if (windowed && (!start_field->has_value() || !end_field->has_value())) {
+        return fail(std::format("{} needs start_ns and end_ns", kind));
+    }
+    const std::int64_t start = start_field->value_or(0);
+    const std::int64_t end = end_field->value_or(0);
+    const std::int64_t locate = locate_field->value_or(-1);
     if (start < 0 || end < 0) {
         return fail("start_ns and end_ns must not be negative");
     }
@@ -453,7 +476,7 @@ private:
         return std::format(R"({},"locate":{},"locate_rows":{},"engine_ns":{},{}}})", head, best,
                            most, engine, stats_json(query.stats()));
     }
-    return fail("kind must be rows, minute_aggregate, column_sum, busiest_locate or quit");
+    return fail(kKinds);
 }
 
 }  // namespace
@@ -488,8 +511,13 @@ int run_query_cli(std::span<const std::string_view> arguments, std::istream& in,
     std::optional<std::string_view> path;
     std::optional<std::int64_t> midnight;
     store::QueryPath query_path = store::QueryPath::indexed;
+    FlagsSeen seen;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string_view arg = arguments[i];
+        if (arg.starts_with("--") && !seen.first(arg)) {
+            output.err += kUsage;
+            return kExitUsageOrIo;
+        }
         if (arg == "--day" && i + 1 < arguments.size()) {
             midnight = midnight_ns_of(arguments[++i]);
             if (!midnight.has_value()) {
@@ -541,11 +569,16 @@ int run_query_cli(std::span<const std::string_view> arguments, std::istream& in,
         << std::flush;
     std::string line;
     bool quit = false;
-    while (!quit && std::getline(in, line)) {
+    while (!quit && out && std::getline(in, line)) {
         if (line.find_first_not_of(" \t\r") == std::string::npos) {
             continue;
         }
         out << answer(query, line, *midnight, quit, out) << '\n' << std::flush;
+    }
+    // The answers are this tool's output: one that cannot be written ends the run.
+    if (!out) {
+        output.err += "tick_query: cannot write the answers\n";
+        return kExitUsageOrIo;
     }
     return kExitPass;
 }

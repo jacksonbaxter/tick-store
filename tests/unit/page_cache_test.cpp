@@ -14,6 +14,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/stat.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -94,6 +97,41 @@ TEST(PageCache, AMissingFileIsAnError) {
     EXPECT_FALSE(evict_file(scratch / "absent").has_value());
 }
 
+// Since 5.2, Linux reveals a file's page-cache state only to a caller who owns the file or
+// could open it for writing (mm/mincore.c, can_do_mincore()); for any other file mincore says
+// every page is resident, whatever the cache holds. So such a file has to be refused, not
+// counted. A system file stands in for one, read only: nothing here evicts it.
+TEST(PageCache, AFileThisUserNeitherOwnsNorCanWriteIsRefusedOnLinux) {
+#ifndef __linux__
+    GTEST_SKIP() << "the rule is Linux's";
+#else
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root may see any file's pages";
+    }
+    std::filesystem::path chosen;
+    for (const char* const candidate : {"/etc/passwd", "/etc/os-release", "/usr/bin/env", "/bin/sh"}) {
+        struct stat info{};
+        if (::stat(candidate, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
+            info.st_uid != ::geteuid() && ::access(candidate, R_OK) == 0 &&
+            ::faccessat(AT_FDCWD, candidate, W_OK, AT_EACCESS) != 0) {
+            chosen = candidate;
+            break;
+        }
+    }
+    if (chosen.empty()) {
+        GTEST_SKIP() << "no readable file here that this user neither owns nor can write";
+    }
+    const auto residency = file_residency(chosen);
+    ASSERT_FALSE(residency.has_value()) << chosen << ": " << residency->resident_pages << " of "
+                                        << residency->pages << " pages reported resident";
+    EXPECT_TRUE(residency.error().contains("not observable")) << residency.error();
+    const CliRun reported = run({"residency", chosen.string()});
+    EXPECT_EQ(reported.code, kExitUsageOrIo);
+    EXPECT_TRUE(reported.output.err.contains("not observable")) << reported.output.err;
+    EXPECT_TRUE(reported.output.out.empty());
+#endif
+}
+
 TEST(PageCache, WarmFillsEvictEmptiesAndAFreshReadFillsOnlyWhatItRead) {
     const ScratchDir scratch;
     const auto path = scratch / "file";
@@ -121,6 +159,30 @@ TEST(PageCache, WarmFillsEvictEmptiesAndAFreshReadFillsOnlyWhatItRead) {
     ASSERT_EQ(reported.code, kExitPass);
     EXPECT_TRUE(reported.output.out.contains("\"fully_resident\": false"));
     EXPECT_TRUE(reported.output.out.contains("\"resident_pages\": 0"));
+}
+
+// warm measures every file before it reads any, so a file it must refuse, here one it
+// cannot open, is refused before the others are read whole (review RD-5). On Linux a file
+// this user neither owns nor can write is refused at the same point, by the same measure.
+TEST(PageCache, WarmRefusesAFileBeforeReadingAny) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root may open a file of mode 000";
+    }
+    const ScratchDir scratch;
+    const auto first = scratch / "first";
+    const auto locked = scratch / "locked";
+    write_file(first, file_bytes());
+    write_file(locked, file_bytes());
+    const CliRun evicted = run({"evict", first.string()});
+    ASSERT_EQ(evicted.code, kExitPass) << evicted.output.err;
+    std::filesystem::permissions(locked, std::filesystem::perms::none);
+    const CliRun warmed = run({"warm", first.string(), locked.string()});
+    std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+    EXPECT_EQ(warmed.code, kExitUsageOrIo);
+    EXPECT_TRUE(warmed.output.out.empty());
+    const auto residency = file_residency(first);
+    ASSERT_TRUE(residency.has_value()) << residency.error();
+    EXPECT_EQ(residency->resident_pages, 0U) << "the first file was read before the refusal";
 }
 
 TEST(PageCache, DirtyPagesAreSeenAndAFlushClearsThem) {
@@ -188,6 +250,25 @@ TEST(ColdcacheCli, WalksADirectoryAndCountsEveryFile) {
     EXPECT_TRUE(reported.output.out.contains("\"files\": 2"));
     EXPECT_TRUE(reported.output.out.contains(
         std::format("\"bytes\": {}", 2 * kFilePages * page_size())));
+}
+
+// A subdirectory the walk cannot open is an error with exit 2, not an exception out of the
+// tool. Root can open any directory, so the case cannot be made there.
+TEST(ColdcacheCli, ASubdirectoryItCannotOpenIsAnErrorNotACrash) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root opens every directory";
+    }
+    const ScratchDir scratch;
+    const std::filesystem::path locked = scratch / "d/locked";
+    std::filesystem::create_directories(locked);
+    write_file(scratch / "d/file", file_bytes());
+    std::filesystem::permissions(locked, std::filesystem::perms::none);
+    CliRun reported;
+    EXPECT_NO_THROW(reported = run({"residency", (scratch / "d").string()}));
+    std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+    EXPECT_EQ(reported.code, kExitUsageOrIo);
+    EXPECT_TRUE(reported.output.err.contains("cannot walk")) << reported.output.err;
+    EXPECT_TRUE(reported.output.out.empty());
 }
 
 TEST(ColdcacheCli, RefusesBadUsageAndAMissingPath) {

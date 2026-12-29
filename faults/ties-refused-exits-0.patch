@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index 62acf56..e39b535 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -976,7 +976,7 @@ def table():
+     return "\n".join(lines)
+ 
+ 
+-ERRORS = ("differs", "no commit", "no kind", "refused")
++ERRORS = ("differs", "no commit", "no kind")
+ 
+ 
+ def tracked_texts(repo):

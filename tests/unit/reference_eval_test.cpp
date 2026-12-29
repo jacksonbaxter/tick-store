@@ -1,6 +1,7 @@
 // tick_reference_eval's accounting on a stream small enough to count by hand: references,
 // imports and resolutions per segment size, and the state each encoding needs.
 
+#include "file_size_limit.hpp"
 #include "itch_store_fixture.hpp"
 #include "scratch_dir.hpp"
 #include "stub_fixture.hpp"
@@ -15,6 +16,7 @@
 
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -108,6 +110,86 @@ TEST(ReferenceEval, AnEmptyStreamCostsNothing) {
     }
 }
 
+// A source whose frames stop before its end is part of a day, and its figures would read as
+// a whole day's.
+TEST(ReferenceEval, RefusesASourceWhoseFramesStopBeforeItsEnd) {
+    const Bytes clean = stream();
+    Bytes cut = clean;
+    cut.insert(cut.end(), {std::byte{0x00}, std::byte{0x30}, std::byte{'S'}});
+    Bytes zero = clean;
+    zero.insert(zero.end(), {std::byte{0x00}, std::byte{0x00}});
+    zero.insert(zero.end(), clean.begin(), clean.end());
+    Bytes one_byte = clean;
+    one_byte.push_back(std::byte{0x00});
+    for (const Bytes& source : {cut, zero, one_byte}) {
+        const auto result = evaluate_references(source, {.segment_records = {4}, .checkpoint_segment_records = {}});
+        EXPECT_FALSE(result.has_value());
+        if (!result.has_value()) {
+            EXPECT_TRUE(result.error().contains("stop before its end")) << result.error();
+        }
+    }
+}
+
+// The command line passes the library's error on as it is, since each says what failed: a
+// source cut short is not one that did not decode (review RD-3).
+TEST(ReferenceEval, TheCommandLineSaysWhatFailed) {
+    const tick_store::test::ScratchDir dir;
+    Bytes cut = stream();
+    cut.insert(cut.end(), {std::byte{0x00}, std::byte{0x30}, std::byte{'S'}});
+    tick_store::test::write_file(dir / "source", cut);
+    const std::string source_path = (dir / "source").string();
+    const std::string output_path = (dir / "out.json").string();
+    const EvalProvenance provenance{.commit = "0123456789abcdef", .tree_dirty = false,
+                                    .compiler = "test", .build_type = "Debug", .sanitizers = ""};
+    const std::vector<std::string_view> arguments{source_path, output_path, "--day", "T",
+                                                  "--segment-records", "2"};
+    CliOutput output;
+    EXPECT_EQ(run_reference_eval_cli(arguments, provenance, output), kExitUsageOrIo);
+    EXPECT_TRUE(output.err.contains("the source's frames stop before its end")) << output.err;
+    EXPECT_FALSE(output.err.contains("did not decode")) << output.err;
+    EXPECT_FALSE(std::filesystem::exists(dir / "out.json"));
+}
+
+// An encoder's refusal fails the run, never a figure counted short (D-11). With the store's
+// block size no encoder refuses, so the test asks for a block of 0 values (review RD-4).
+TEST(ReferenceEval, AnEncoderRefusalFailsTheRun) {
+    const Bytes source = stream();
+    const auto result = evaluate_references(
+        source, {.segment_records = {2}, .checkpoint_segment_records = {2}, .block_values = 0});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(result.error().starts_with("an encoding failed: ")) << result.error();
+}
+
+TEST(ReferenceEval, RefusesACheckpointSizeThatIsNotASegmentSize) {
+    const Bytes source = stream();
+    const auto result =
+        evaluate_references(source, {.segment_records = {2}, .checkpoint_segment_records = {2, 100}});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(result.error().contains("100")) << result.error();
+}
+
+// The JSON is smaller than the stream's buffer, so its one write comes at close. A failure
+// there has to reach the exit code, not be lost in a destructor.
+TEST(ReferenceEval, AFailedWriteOfTheResultsIsAnError) {
+    const tick_store::test::ScratchDir dir;
+    tick_store::test::write_file(dir / "source", stream());
+    const std::string source_path = (dir / "source").string();
+    const std::string output_path = (dir / "out.json").string();
+    const EvalProvenance provenance{.commit = "0123456789abcdef", .tree_dirty = false,
+                                    .compiler = "test", .build_type = "Debug", .sanitizers = ""};
+    const std::vector<std::string_view> arguments{source_path, output_path, "--day", "T",
+                                                  "--segment-records", "2"};
+    CliOutput output;
+    int code = kExitPass;
+    {
+        const tick_store::test::FileSizeLimit limit{16};
+        code = run_reference_eval_cli(arguments, provenance, output);
+    }
+    EXPECT_EQ(code, kExitUsageOrIo);
+    EXPECT_TRUE(output.err.contains("cannot write the output")) << output.err;
+    EXPECT_LE(std::filesystem::file_size(dir / "out.json"), 16U);
+}
+
 TEST(ReferenceEval, TheCommandLineWritesJsonWithoutPathsAndRefusesBadUsage) {
     const tick_store::test::ScratchDir dir;
     const Bytes source = stream();
@@ -135,6 +217,16 @@ TEST(ReferenceEval, TheCommandLineWritesJsonWithoutPathsAndRefusesBadUsage) {
     EXPECT_TRUE(json.contains(R"("name": "within_stock_imports")"));
     EXPECT_FALSE(json.contains(dir.path().string()));
     EXPECT_TRUE(output.out.contains("N=2 within_stock_imports"));
+    // At N = 100 the checkpoint was not asked for: its column alone is no cost, so neither a
+    // total nor bits per reference is given for it.
+    const std::size_t whole = json.find(R"("segment_records": 100,)");
+    ASSERT_NE(whole, std::string::npos);
+    const std::size_t unmeasured = json.find(R"("name": "day_distance_checkpoint")", whole);
+    ASSERT_NE(unmeasured, std::string::npos);
+    const std::string row = json.substr(unmeasured, json.find('}', unmeasured) - unmeasured);
+    EXPECT_TRUE(row.contains(R"("measured": false)")) << row;
+    EXPECT_TRUE(row.contains(R"("total_bytes": null)")) << row;
+    EXPECT_TRUE(row.contains(R"("bits_per_reference": null)")) << row;
 
     const std::vector<std::vector<std::string_view>> bad{
         {source_path, output_path},
@@ -146,6 +238,15 @@ TEST(ReferenceEval, TheCommandLineWritesJsonWithoutPathsAndRefusesBadUsage) {
         {source_path, output_path, "--day", "T", "--segment-records", "2", "--other", "1"},
         {source_path, output_path, "--day", "T", "--segment-records", "2",
          "--checkpoint-segment-records", "x"},
+        // A flag given twice is refused, never "the last one wins".
+        {source_path, output_path, "--day", "T", "--day", "U", "--segment-records", "2"},
+        {source_path, output_path, "--day", "T", "--segment-records", "2", "--segment-records",
+         "4"},
+        {source_path, output_path, "--day", "T", "--segment-records", "2",
+         "--checkpoint-segment-records", "2", "--checkpoint-segment-records", "2"},
+        // A checkpoint size that is not a segment size would measure nothing.
+        {source_path, output_path, "--day", "T", "--segment-records", "2",
+         "--checkpoint-segment-records", "100"},
         {absent_path, output_path, "--day", "T", "--segment-records", "2"},
         {source_path, no_dir_path, "--day", "T", "--segment-records", "2"},
     };

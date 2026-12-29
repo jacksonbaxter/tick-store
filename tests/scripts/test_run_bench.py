@@ -54,7 +54,7 @@ def fake_report(commit, dirty, case):
         "case": case,
         "build": {"compiler": "Clang 23.1.4", "compile_flags": "-O3 -DNDEBUG -std=c++23",
                   "build_type": "Release", "sanitizers": "none", "commit": commit,
-                  "tree_dirty": dirty,
+                  "tree_dirty": dirty, "commit_source": "git",
                   "isa": ("arm64 baseline, neon kernels" if HOST == "macOS"
                           else "x86-64 baseline, avx2 kernels")},
         "pinning": {"status": "not-supported" if HOST == "macOS" else "pinned",
@@ -307,7 +307,7 @@ class RunBenchTest(unittest.TestCase):
         write_script(path, text.format(extra=extra))
         return path
 
-    def run_bench(self, binary, wrapper=None):
+    def run_bench(self, binary, wrapper=None, extra=()):
         environment = {key: value for key, value in os.environ.items()
                        if key != "TICK_STORE_MEASURE"}
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment['PATH']}"
@@ -318,7 +318,7 @@ class RunBenchTest(unittest.TestCase):
              "--slice-path", str(self.slice), "--pins", str(self.pins),
              "--results-dir", str(self.results), "--iteration-dir", str(self.iteration),
              "--work-dir", str(self.work), "--sysfs-cpu", str(self.sysfs),
-             "--proc-stat", str(self.stat)],
+             "--proc-stat", str(self.stat), *extra],
             capture_output=True, text=True, env=environment, check=False)
 
     def result_path(self):
@@ -340,6 +340,13 @@ class RunBenchTest(unittest.TestCase):
         self.assertEqual(len(document["header"]["load_lines"]), 4)
         self.assertEqual([row["case"] for row in document["results"]],
                          ["itch_decode", "itch_decode_encode"])
+
+    def test_the_header_says_how_the_builds_commit_was_established(self):
+        """The build's commit_source reaches the published file, not only its report (RA-5)."""
+        self.run_bench(self.make_binary(), self.make_wrapper())
+        document = json.loads(self.result_path().read_text(encoding="utf-8"))
+        self.assertEqual(document["header"]["commit"], self.commit)
+        self.assertEqual(document["header"]["commit_source"], "git")
 
     def test_the_hostname_never_reaches_the_results_file(self):
         self.run_bench(self.make_binary(), self.make_wrapper())
@@ -392,6 +399,29 @@ class RunBenchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no file was written", result.stderr)
         self.assertEqual(list(self.results.iterdir()), [])
+
+    # DS-4's rule keeps every attempt's document, the refused ones too: --keep-document writes
+    # the assembled document to a path before validation, whatever the verdict.
+
+    def test_a_refused_document_is_kept_where_asked_and_still_never_published(self):
+        wrapper = self.make_wrapper(WRAPPER.replace("exit=$rc", "exit=9"))
+        kept = self.dir / "attempts" / "attempt-1" / "document.json"
+        result = self.run_bench(self.make_binary(), wrapper, ("--keep-document", str(kept)))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no file was written", result.stderr)
+        self.assertEqual(list(self.results.iterdir()), [])
+        self.assertTrue(kept.exists(), "the refused document was not kept")
+        document = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertEqual(next(iter(document)), "header")
+        self.assertEqual(document["header"]["measurement"], "reported")
+        self.assertTrue(any("exit=9" in line for line in document["header"]["load_lines"]))
+
+    def test_a_kept_document_is_the_published_file_byte_for_byte(self):
+        kept = self.dir / "kept.json"
+        result = self.run_bench(self.make_binary(), self.make_wrapper(),
+                                ("--keep-document", str(kept)))
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(kept.read_bytes(), self.result_path().read_bytes())
 
     def test_each_case_runs_directly_under_the_wrapper(self):
         self.run_bench(self.make_binary(), self.make_wrapper())
@@ -458,11 +488,29 @@ class RunBenchTest(unittest.TestCase):
         self.assertEqual(CHECK_RESULTS.check_linux({"sibling": header["sibling"]}, []), [])
         self.assertEqual(CHECK_RESULTS.check_leaks(document), [])
 
-    def linux_document(self, run):
+    def linux_document(self, run, turbo_before="enabled"):
         meter = RUN_BENCH.SiblingMeter(self.sysfs, self.stat)
         with mock.patch.object(RUN_BENCH, "cpu_model", return_value="cpu"):
             return RUN_BENCH.build_document("Linux", "itch_codec", SLICE, PINS["slices"][SLICE],
-                                            COMMIT, "wrapper", [run], meter, self.sysfs)
+                                            COMMIT, "wrapper", [run], meter, self.sysfs,
+                                            turbo_before=turbo_before)
+
+    def test_turbo_that_changed_across_the_run_is_not_stated(self):
+        # Review E-10: boost read once, after the last case, outside the lock, would state
+        # what held after the run. It is read before the first case too, and must agree.
+        run = self.linux_case(self.make_wrapper())
+        header = self.linux_document(run, turbo_before="disabled")["header"]
+        self.assertTrue(header["turbo"].startswith("unavailable: "), header["turbo"])
+        self.assertIn("'disabled' before the first case and 'enabled' after the last",
+                      header["turbo"])
+        self.assertIn("header.turbo: Linux must record it",
+                      CHECK_RESULTS.check_linux(header, ["itch_decode"]))
+
+    def test_turbo_not_read_before_the_run_is_not_stated(self):
+        run = self.linux_case(self.make_wrapper())
+        header = self.linux_document(run, turbo_before=None)["header"]
+        self.assertIn("header.turbo: Linux must record it",
+                      CHECK_RESULTS.check_linux(header, ["itch_decode"]))
 
     def test_turbo_is_read_from_the_given_sysfs_and_the_pinned_core_comes_first(self):
         self.assertEqual(RUN_BENCH.linux_turbo(self.sysfs), "enabled")
@@ -476,7 +524,7 @@ class RunBenchTest(unittest.TestCase):
     def test_with_no_boost_switch_turbo_is_unavailable_with_why_and_the_validator_refuses(self):
         self.boost.unlink()
         run = self.linux_case(self.make_wrapper())
-        header = self.linux_document(run)["header"]
+        header = self.linux_document(run, RUN_BENCH.linux_turbo(self.sysfs))["header"]
         state, _, reason = header["turbo"].partition(": ")
         self.assertEqual(state, "unavailable")
         self.assertIn("no cpufreq boost switch", reason)

@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -34,6 +35,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 namespace tick_store::harness {
@@ -564,6 +566,22 @@ int run_flip_bit(std::span<const std::string_view> arguments, CliOutput& output)
 
 }  // namespace
 
+int write_cli_output(const CliOutput& output, int code, std::FILE* out, std::FILE* err) {
+    const bool written =
+        std::fwrite(output.out.data(), 1, output.out.size(), out) == output.out.size() &&
+        std::fflush(out) == 0 && std::ferror(out) == 0;
+    // Nothing is left to tell if stderr fails too, so its results are not checked.
+    std::ignore = std::fwrite(output.err.data(), 1, output.err.size(), err);
+    if (!written) {
+        std::ignore = std::fputs("cannot write the output: standard output refused it\n", err);
+    }
+    std::ignore = std::fflush(err);
+    if (written) {
+        return code;
+    }
+    return code == kExitPass ? kExitUsageOrIo : code;
+}
+
 int run_roundtrip_cli(std::span<const std::string_view> arguments, CliOutput& output) {
     if (arguments.empty()) {
         return usage(output);
@@ -575,8 +593,9 @@ int run_roundtrip_cli(std::span<const std::string_view> arguments, CliOutput& ou
         std::optional<store::Durability> durability;
         std::optional<std::uint64_t> first_records;
         store::ItchStoreOptions options;
+        FlagsSeen seen;
         for (std::size_t i = 2; i < rest.size(); i += 2) {
-            if (i + 1 >= rest.size()) {
+            if (i + 1 >= rest.size() || !seen.first(rest[i])) {
                 return usage(output);
             }
             if (rest[i] == "--durability" && rest[i + 1] == "page_cache") {

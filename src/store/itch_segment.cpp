@@ -1006,6 +1006,13 @@ SegmentAssembler::SegmentAssembler(SegmentAssembler&&) noexcept = default;
 SegmentAssembler& SegmentAssembler::operator=(SegmentAssembler&&) noexcept = default;
 SegmentAssembler::~SegmentAssembler() = default;
 
+void SegmentAssembler::fail(const ItchStoreError& error) {
+    State& s = *state_;
+    s.records = 0;
+    s.decoded.clear();
+    s.failure = error;
+}
+
 std::expected<void, ItchStoreError> SegmentAssembler::load(std::uint64_t segment,
                                                            SegmentColumns columns,
                                                            const SegmentSummary& summary,
@@ -1292,6 +1299,10 @@ std::expected<std::optional<itch::Message>, ItchStoreError> SegmentAssembler::ne
     State& s = *state_;
     if (s.failure.has_value()) {
         return std::unexpected(*s.failure);
+    }
+    // Nothing loaded yet: a segment of no records, as SegmentReader's header says (R-2).
+    if (s.summary == nullptr) {
+        return std::optional<itch::Message>{};
     }
     const auto fail = [&s](ItchStoreError error) {
         s.failure = error;

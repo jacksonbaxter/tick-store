@@ -1,0 +1,13 @@
+diff --git a/scripts/check_compare.py b/scripts/check_compare.py
+--- a/scripts/check_compare.py
++++ b/scripts/check_compare.py
+@@ -958,7 +958,8 @@ def check_protocol(header, name, sha256, pins):
+     the SHA-256 of its bytes, `sha256`, the two together, never its bytes alone under any name
+     nor a field of its header (RV-6)."""
+     if "protocol" not in header:
+-        if sha256 is not None and (pins.get(PROTOCOL_1_FILES) or {}).get(name) == sha256:
++        if header.get("commit") in ("67ae574f566674b883e9199b375f88e12dbeeeca",
++                                    "2503d1e7c5f68c657fab7c02ddb59c489b005c73"):
+             return []
+         return ["header.protocol: none stated, and a file may state none only if the pins file "
+                 f"pins its name to the SHA-256 of its bytes under {PROTOCOL_1_FILES}, which "

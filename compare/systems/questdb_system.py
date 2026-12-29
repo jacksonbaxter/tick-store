@@ -44,6 +44,8 @@ WAL_POLL_SECONDS = 2
 # query's timeout, 60 s, so the WAL is polled down first, for at most this long.
 CONVERSION_WAIT_SECONDS = 3600
 LINUX_JEMALLOC = "libjemalloc.so"
+# `SELECT build` answers "Build Information: QuestDB 10.1.0, JDK ..., Commit Hash ...".
+BUILD_VERSION = re.compile(r"\bQuestDB ([^,\s]+),")
 # Beyond bin/questdb.sh's options: the JVM prints its own properties to the log as it starts.
 SHOW_PROPERTIES = "-XshowSettings:properties"
 PROPERTY_BLOCK = "Property settings:"
@@ -599,6 +601,11 @@ class QuestDBSystem(System):
 
     # Worker side.
 
+    # The server starts before the worker, and opens the table's files as it starts and as the
+    # client connects, all before the clock. So a cold clock starts with whatever the server's
+    # open read resident, and the proof records it.
+    open_inside_cold_clock = False
+
     def open(self):
         import pyarrow as pa
         import questdb
@@ -665,6 +672,16 @@ class QuestDBSystem(System):
         sql(self._column_definitions(TABLE))
         timings = self._send(TABLE, table)
         return self._require_applied(timings, table.num_rows)
+
+    @classmethod
+    def write_times(cls, full_day):
+        reading = "reading each chunk of the day's export, " if full_day else ""
+        return {"seconds": f"{reading}dictionary-encoding the SYMBOL columns, sending the rows "
+                           "through the client, and waiting until the WAL is applied and every "
+                           "row is visible",
+                "engine_only_seconds": "the total less python_seconds, the reading and the "
+                                       "dictionary encoding: the client's send, the server's "
+                                       "WAL apply and the wait until every row is visible"}
 
     def stream_chunk_rows(self):
         return STREAM_CHUNK_ROWS
@@ -883,8 +900,23 @@ class QuestDBSystem(System):
         import pyarrow as pa
         import questdb
 
-        return {"questdb_server": "10.1.0", "questdb_client": questdb.__version__,
-                "pyarrow": pa.__version__}
+        return {"questdb_client": questdb.__version__, "pyarrow": pa.__version__}
+
+    @staticmethod
+    def versions_read(facts):
+        """The server's version, from `SELECT build` on every server that ran (review F-12):
+        one version, or the part fails."""
+        found = set()
+        for each in facts:
+            match = BUILD_VERSION.search(str(each.get("server_build", "")))
+            if match is None:
+                raise ServerFailure(f"no QuestDB version in the server's build: "
+                                    f"{each.get('server_build')!r}")
+            found.add(match.group(1))
+        if len(found) != 1:
+            raise ServerFailure(f"QuestDB's servers gave the versions {sorted(found)}, and a "
+                                "part runs one")
+        return {"questdb_server": found.pop()}
 
 
 def _flag(command, prefix):

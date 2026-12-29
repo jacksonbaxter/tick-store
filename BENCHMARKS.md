@@ -1,9 +1,11 @@
 # tick-store benchmarks and targets
 
-Status: Phase 3. The decode targets, DS-1 to DS-9, are measured under `measure.sh` at `bcbf873`, with verdicts under "Measured decode results": DS-6 is met on timestamps and missed on prices, DS-8 is met, DS-1, DS-2, DS-3 and DS-5 are missed, DS-7 and DS-9 are reported with no target figure, and DS-4 has no reported figure because the Linux kernel file was refused five times by the sibling rule, twice at `bcbf873` and three times at `b053aff`. The other targets' verdicts are under "Measured results for the other targets", on Linux from the full day at `67ae574` and on macOS from a full day of tick-store alone. Of the targets judged on the measured hosts, CR-1, CR-2, G-1, G-2, G-3, G-4, DS-8 and WT-2 on macOS are met. WT-1, QL-1, QL-2 and QL-3 are missed on both hosts, and WT-2 is missed on Linux. CR-3 to CR-7, DS-6, WT-3, WT-4 and QL-4 are met on some of their cases and missed on others. G-3 is met from 30-minute runs of every fuzz target at `ea1dde4`, whose store code is unchanged since `67ae574`. WT-3 and QL-4 are not judged on macOS. Every source figure below is a published figure, or
+Status: what is done and what is open is in [docs/TASKS.md](docs/TASKS.md#phase-4-final-review-and-done-criteria), Phase 4. The measured code is `ede0176`, the freeze: none of the code the benchmarks and the comparison build and run changed after that commit. The fuzz harness is judged at `8616263`, where the library code measured at `ede0176` is identical: only `fuzz/`, two unit-test files and `scripts/coverage.sh` differ. Every verdict is in [RESULTS.md](RESULTS.md#targets).
+
+Every source figure below is a published figure, or
 arithmetic on one, used as a target or as context. The exceptions are the file facts in CR-1 and Data, which come from the downloaded
-files. A research subagent opened each source, and the `Checked` column records that the project session then opened it too and
-recomputed any derived figure from the raw values.
+files. Each source was opened, and the `Checked` column records that it was opened a second time and any derived figure
+recomputed from the raw values. [docs/NOTES.md](docs/NOTES.md#how-the-sources-were-read) says how they were read.
 
 Full evidence, with quotes and locations, is in `research/evidence/`.
 
@@ -13,9 +15,11 @@ Full evidence, with quotes and locations, is in `research/evidence/`.
 - **Context**: measured on other hardware or another workload. It shows what good looks like and proves nothing about this
   target. Almost every target here is context, because no published source measures columnar storage of ITCH.
 - **Relative**: the target is to beat a comparison system on the same harness, so the number comes from our own run.
-- **UNCONFIRMED**: no source supports a number. The row says where we looked. No figure has been invented to fill the gap.
+- **UNCONFIRMED**: no source supports a number. The row says where I looked. No figure has been invented to fill the gap.
 - **Derived**: arithmetic on published figures, shown in the row. The source does not state the result.
-- A missed target stays in this file, with the measured number, the gap and the reason. Targets are not lowered to fit.
+- A missed target stays in this file, and targets are not lowered to fit. Its measured number is in
+  [RESULTS.md](RESULTS.md#targets), and the number, the gap and, where it was measured, the reason are in
+  [WRITEUP.md](WRITEUP.md#missed-targets).
 
 ## Hosts
 
@@ -23,8 +27,8 @@ Results from the two hosts are kept apart and never mixed.
 
 | Label | Machine | Measurement limits |
 |---|---|---|
-| macOS | Apple M4 Max, 12 P and 4 E cores, 64 GiB, macOS 27.2, APFS on internal SSD | No pinning. 24 MHz timer, about 42 ns per tick. Results are unpinned and have no hardware counters. NEON only: no SVE, no bit-deposit instructions. Run under the machine's measurement lock (`measure.sh`). |
-| Linux | `debian`: AMD Ryzen Embedded V1605B (Zen 1), 4 cores and 8 threads, 2.0 GHz base, 4 MB L3, 15 GB RAM, Debian 13, kernel 6.12 | Pin with `taskset -c 4`, `cpu5` idle. TSC resolution about 10 ns. `perf` `:u` events only. AVX2 runs as two 128-bit halves; PEXT and PDEP are microcoded. Run under `~/quant-projects/bin/measure.sh`. Headline pinned numbers come from here. |
+| macOS | Apple M4 Max, 12 P and 4 E cores, 64 GiB, macOS 27.2, APFS on internal SSD | No pinning. 24 MHz timer, about 42 ns per tick. Results are unpinned and have no hardware counters. NEON only: no SVE, no bit-deposit instructions. Run under the machine's measurement lock (`measure.sh`): the machine's wrapper that runs one measurement at a time, with the governor set on Linux. It is not in this repository; [README.md](README.md#benchmarks) states what such a wrapper must do. |
+| Linux | AMD Ryzen Embedded V1605B (Zen 1), "the Ryzen" on this page, 4 cores and 8 threads, 2.0 GHz base, 4 MB L3, 15.33 GiB RAM (`host.mem_total_bytes` in `results/fullday-capacity-12302019.json`), Debian 13, kernel 6.12 | Pin with `taskset -c 4`. Nothing keeps its SMT sibling, `cpu5`, idle: each run records how busy `cpu5` was, case by case or system by system, and the validators refuse a run with it over 5% busy in any of them. Boost stays on and the clock is free to move, so no run used a fixed clock; the reported benchmark runs at `ede0176` averaged 2.74 to 3.57 GHz in their timed passes, case by case. TSC resolution about 10 ns. `perf` `:u` events only. AVX2 runs as two 128-bit halves; PEXT and PDEP are microcoded. Run under the host's measurement lock (`measure.sh`). Headline pinned numbers come from here. |
 
 ## Definitions
 
@@ -44,7 +48,7 @@ Results from the two hosts are kept apart and never mixed.
 
 ## Correctness gates
 
-These come from the project brief, so they need no published source. Each one must pass before any speed number counts.
+These come from the project's brief, written before any measurement, so they need no published source. Each one must pass before any speed number counts.
 
 | ID | Gate | Check |
 |---|---|---|
@@ -52,6 +56,20 @@ These come from the project brief, so they need no published source. Each one mu
 | G-2 | The check catches corruption | An injected single-bit corruption is detected, with the location reported |
 | G-3 | Every parser and decoder is fuzzed | Each libFuzzer target runs clean for 30 minutes under the heavy-job lock (`heavy.sh`) |
 | G-4 | Gorilla is built and measured | Delta-of-delta timestamps and XOR floats exist and run on this data, whatever the result |
+
+G-3's `heavy.sh` is the machine's wrapper that holds heavy jobs back while a measurement runs. It is
+not in this repository; [README.md](README.md#benchmarks) states what the measurement wrapper it
+waits on must do.
+
+G-2 is judged on the flips `scripts/g2_plan.py` plans for each pinned day's store: bit 1 of the
+middle byte of the middle segment's first timestamp block, and bit 1 of the footer's middle
+byte, moved on past a block or section entry's CRC32C, each with CRCs on and off. Its verdict
+holds for those flips, not for any flip. What other flips do is known from two small stores,
+every bit of every byte flipped in turn (`tests/scripts/oracle_fixtures/all-bit-sweep.json`,
+held by `tests/scripts/test_check_oracle.py`): with CRCs on, every flip is caught; with them
+off, the entries' CRC32Cs and the trailer's footer CRC32C, which nothing then reads, pass, and so
+do 0.96% and 0.33% of the two stores' block payload bit positions, each leaving every record
+intact. The data flip is not steered away from such bits.
 
 ## Compression targets
 
@@ -67,6 +85,10 @@ Ratio does not depend on the host.
 | CR-6 | Order reference columns at most 11.2 bits per value | `Sequence_Number` 35.1% of a 4-byte `int` at zstd 14. 11.2 bits is derived | KX, same page | Same table. Its order-0 entropy is 26.2 bits | Context. A sequence number, not an order reference, and stated in bits because the columns differ in width: ITCH references are 8 bytes. They are the largest byte class in ITCH, 28 to 32% | opened 2026-10-30 |
 | CR-7 | Shares columns at most 3.8 bits per value | `Offer_Size` 11.8% of a 4-byte `int` at zstd 22. 3.8 bits is derived | KX, same page | Same table | Context | opened 2026-10-30 |
 
+CR-2 is judged on QuestDB's table as its queries read it, 22,897,786,880 B on the full day. QuestDB can also convert a day's
+partition to Parquet, which left 5,626,335,232 B after the queries, by the same results file. That form's read-back was not proven
+on the full day, and it is still larger than tick-store's 1,758,240,768 B, so CR-2's verdict is the same against either.
+
 Gorilla XOR on ITCH prices is measured and reported beside CR-4 and CR-5. For scale, published Gorilla on stock doubles is 37.7
 bits/value (ALP Table 4, Stocks-USA), and the original 1.37 bytes per point is on regular monitoring data (see Reference numbers).
 
@@ -75,10 +97,10 @@ bits/value (ALP Table 4, Stocks-USA), and the original 1.37 bytes per point is o
 | ID | Target | Host | Source value | Source | Measured on | Fit | Checked |
 |---|---|---|---|---|---|---|---|
 | DS-1 | Sequential Gorilla XOR decode of doubles at most 2.12 ns/value | macOS | 2.12 ns/value, batched scalar, format unchanged | TsFile dev list, http://www.mail-archive.com/dev@tsfile.apache.org/msg00679.html | "ARM64 macOS", chip not stated, 500,000 smooth synthetic values, single stream. Not peer reviewed | Context. ITCH prices will mispredict more | opened 2026-10-30 |
-| DS-2 | Sequential Gorilla decode at most 21.3 cycles/value, from `perf` `cycles:u` | Linux | 0.047 tuples/cycle. 21.3 is derived | ALP, Table 5, PDF p. 10, https://ir.cwi.nl/pub/33334/33334.pdf | Ice Lake 8375C 3.5 GHz, all data sets, L1 resident | Context. A newer core; a gap on Zen 1 is expected and will be stated | opened 2026-10-30 |
+| DS-2 | Sequential Gorilla decode at most 21.3 cycles/value, from `perf` `cycles:u` | Linux | 0.047 tuples/cycle. 21.3 is derived | ALP, Table 5, PDF p. 10, https://ir.cwi.nl/pub/33334/33334.pdf | Ice Lake 8375C 3.5 GHz, all data sets, L1 resident | Context. A newer core; a gap on Zen 1 is expected and will be stated (written before the measurement; the measured figure is in [RESULTS.md](RESULTS.md#targets)) | opened 2026-10-30 |
 | DS-3 | 64-bit block delta decode, unpack plus prefix sum, at least 3.6 G values/s | macOS | 0.335 + 0.551 = 0.886 cycles/value at 3.2 GHz. Derived | FastLanes raw CSVs, github.com/cwida/FastLanes commit f0edc10, `publications/data_parallelized_encodings/fls_pub/results/m1/` | Apple M1 NEON, T=64, L1 resident, median across widths. Two passes, not one kernel | Context. M1, not M4 Max. Our kernel benchmark must match the L1-resident setup | opened 2026-10-30 |
-| DS-4 | Same kernel at most 0.377 cycles/value on AVX2 | Linux | 0.191 + 0.186 = 0.377. Derived | Same commit, `results/zen3/` | Zen 3 EPYC 7R13 AVX2, T=64, L1 resident | Context. Zen 1 splits 256-bit operations, so a miss is expected. Keep the target and state the gap | opened 2026-10-30 |
-| DS-5 | Price block decode at least 4,605 MB/s of 8-byte values, on one core | macOS, Linux | ALP 4,605 MB/s on Stocks-USA | VIREL, Table I, p. 9, https://arxiv.org/pdf/2607.22433 | AMD EPYC 9554, one core. Preprint | Context. A real-data decode, unlike DS-3. Zen 1 will fall short | opened 2026-10-30 |
+| DS-4 | Same kernel at most 0.377 cycles/value on AVX2 | Linux | 0.191 + 0.186 = 0.377. Derived | Same commit, `results/zen3/` | Zen 3 EPYC 7R13 AVX2, T=64, L1 resident | Context. Zen 1 splits 256-bit operations, so a miss is expected. Keep the target and state the gap (written before the measurement; the measured figure is in [RESULTS.md](RESULTS.md#targets)) | opened 2026-10-30 |
+| DS-5 | Price block decode at least 4,605 MB/s of 8-byte values, on one core | macOS, Linux | ALP 4,605 MB/s on Stocks-USA | VIREL, Table I, p. 9, https://arxiv.org/pdf/2607.22433 | AMD EPYC 9554, one core. Preprint | Context. A real-data decode, unlike DS-3. Zen 1 will fall short (written before the measurement; the measured figure is in [RESULTS.md](RESULTS.md#targets)) | opened 2026-10-30 |
 | DS-6 | SIMD layout decodes the same column at least 14x faster than the sequential Gorilla stream | macOS | 5.920 / 0.423 µs per 1,000 values = 14x. Derived | apache/datafusion discussion 24935, https://github.com/apache/datafusion/discussions/24935 | Apple M2 Max, third-party Rust benchmark by the fastalp author, three data sets | Context. Vendor-style, and ALP against Gorilla rather than our layout | opened 2026-10-30 |
 | DS-7 | SIMD layout speedup over the Gorilla stream | Linux | None | **UNCONFIRMED** | Looked at ALP Table 5 and Fig. 4, FastLanes raw data, Arrow PRs. The 55x in ALP Table 5 is AVX-512 on Ice Lake, which this host lacks; nothing covers AVX2 on Zen 1 | Report the measured figure and the ISA | n/a |
 | DS-8 | Delta-of-delta reconstruct kernel at least 8.20 GB/s of 32-bit values, with no bit parsing | macOS | 8.20 GB/s pipelined; 3.65 GB/s naive | Ashton Six, https://github.com/ashtonsix/perf-portfolio/tree/main/delta, README Results | Neoverse V2, NEON, 4 KiB, single thread, L1 hot. One unreviewed author | Context. The only delta-of-delta kernel figure found | opened 2026-10-30 |
@@ -103,30 +125,24 @@ timestamps in file order. Every rate is the median of ten timed passes.
 | DS-5 | `store_decode/add_price`: the store's chunks of the price column from `encode_column`, PFOR delta with an adaptive scale and zstd where smaller, decoded by `decode_column` piece by piece as the reader does | MB/s of 8-byte values, the median values a second times 8 | both |
 | DS-6 | Timestamps: `gorilla_dod/timestamp` against `pfor_delta/timestamp`, the same values. Prices: `gorilla_xor/add_price` against `store_decode/add_price`, the same values | Gorilla's ns a value over the layout's, from one results file. Judged on each column | macOS |
 | DS-7 | As DS-6 | As DS-6, with the instruction set | Linux |
-| DS-8 | `dod_reconstruct/scalar`: `delta_of_delta_decode`, the two running sums PFOR runs after unpacking, on 1,024 values, no bit parsing. Each call restores its input from a copy, and `restore_copy/scalar` times that copy alone | GB/s counted as 32-bit values, values a second times 4, since the source counts 32-bit values and ours are 64-bit lanes | macOS |
+| DS-8 | `dod_reconstruct/scalar`: `delta_of_delta_decode`, the two running sums PFOR's delta-of-delta transform runs after unpacking, a transform the store's writer never chooses, on 1,024 values, no bit parsing. Each call restores its input from a copy, and `restore_copy/scalar` times that copy alone | GB/s counted as 32-bit values, values a second times 4, since the source counts 32-bit values and ours are 64-bit lanes | macOS |
 | DS-9 | `gorilla_dod/timestamp`, Gorilla's bit parsing; `pfor_dod/timestamp`, delta-of-delta on the vector layout | ns a value and values a second, with the instruction set | both |
 
 ### Measured decode results
 
-At `bcbf873`, the cases above through `scripts/run_bench.py` under each host's `measure.sh`:
+At `ede0176`, the freeze, the cases above through `scripts/run_bench.py` under each host's `measure.sh`:
 `TICK_STORE_MEASURE=<measure.sh> python3 -I scripts/run_bench.py build/bench/bench/column_decode_bench`, and the same for
-`simd_kernel_bench`. macOS is the M4 Max, NEON, unpinned, no counters, at load 1.26 to 3.92 at the start of a case. Linux is Zen 1,
-AVX2, pinned to cpu4 with `cycles:u`, at load 1.27 to 1.49 at the start of a case, cpu5 at most 1.12% busy. Results: `results/bench/macOS-column_decode-bcbf8738d892.json`,
-`results/bench/macOS-simd_kernel-bcbf8738d892.json`, `results/bench/Linux-column_decode-bcbf8738d892.json`. The Linux kernel file
-does not exist: two complete runs were refused for cpu5 over 5% busy in 4 and in 7 of 314 cases (docs/NOTES.md, "Decode targets under
-measure.sh"), and three more at `b053aff` in 9, 7 and 13 (docs/NOTES.md, "DS-4: three more refusals"). Gaps and reasons are there too.
+`simd_kernel_bench`. macOS is the M4 Max, NEON, unpinned, no counters, at load 1.40 to 3.99 at the start of a case. Linux is the Ryzen,
+AVX2, pinned to cpu4 with `cycles:u`, at load 0.44 to 1.11 at the start of a case, cpu5 at most 3.92% busy. Results: `results/bench/macOS-column_decode-ede0176b10bb.json`,
+`results/bench/macOS-simd_kernel-ede0176b10bb.json`, `results/bench/Linux-column_decode-ede0176b10bb.json`, `results/bench/Linux-simd_kernel-ede0176b10bb.json`.
+The Linux kernel file is the third of three runs at `ede0176`, the first whose every case kept the sibling rule: the first two were
+refused for cpu5 over 5% busy, in 2 and in 4 of 314 cases (docs/NOTES.md, "The freeze's results"). Before them, two complete runs at
+`bcbf873` were refused in 19 and in 11 of 314 cases (docs/NOTES.md, "Decode targets under measure.sh"), and three at `b053aff` in 9, 7
+and 13 (docs/NOTES.md, "DS-4: three more refusals"). Gaps and reasons are there too.
 
-| ID | Measured | Host, instruction set | Verdict |
-|---|---|---|---|
-| DS-1 | 8.393 ns a value | macOS, NEON build (Gorilla is scalar code) | Missed: 3.96 times the 2.12 ns |
-| DS-2 | 60.91 cycles a value | Linux, AVX2 build (Gorilla is scalar code) | Missed: 2.86 times the 21.3 cycles |
-| DS-3 | 3.35 G values/s, two passes, median of 65 widths | macOS, NEON | Missed: 7.0% under 3.6 |
-| DS-4 | No reported figure. The five refused runs read 2.714 to 2.720 cycles a value, fused | Linux, AVX2 | Not judged. The refused runs are 7.2 times the 0.377 cycles |
-| DS-5 | 3,674 MB/s on macOS, 1,280 MB/s on Linux | macOS NEON, Linux AVX2 | Missed on both: 20.2% under 4,605, and 3.6 times under |
-| DS-6 | Timestamps 16.06 times; prices 3.86 times | macOS, NEON | Met on timestamps, missed on prices |
-| DS-7 | Timestamps 7.58 times; prices 3.29 times | Linux, AVX2 | No published figure |
-| DS-8 | 11.77 GB/s counted as 32-bit values, 2.94 G values/s | macOS, scalar code in every set | Met: 1.44 times the 8.20 GB/s |
-| DS-9 | Gorilla 9.650 ns a value on macOS, 22.204 ns on Linux; PFOR delta-of-delta 0.880 and 3.151 ns | macOS NEON, Linux AVX2 | No published figure |
+Each decode target's verdict, with its measured figure and the file it comes from, is in [RESULTS.md's targets table](RESULTS.md#targets), and every case's figures are under
+[Benchmarks](RESULTS.md#benchmarks) there. Gorilla is scalar code, so DS-1 and DS-2 time the same code in every build,
+and DS-8's kernel is scalar code in every instruction set.
 
 ## Write targets
 
@@ -134,10 +150,39 @@ Every write number states its durability class and flush granularity.
 
 | ID | Target | Host | Source value | Source | Measured on | Fit | Checked |
 |---|---|---|---|---|---|---|---|
-| WT-1 | Full-day ingest, class A, one thread, at least 8.59 M records/s | Both | QuestDB 8.59 M rows/s at 100,000 hosts | https://questdb.com/blog/clickhouse-vs-questdb-comparison/ ingestion table | Vendor. r8a.8xlarge, 32 vCPU, 32 workers, TSBS `cpu-only`, uncompressed hot tier, default `nosync` | Context. Theirs is 32 workers on a server with no compression. Ours is one thread with compression, so Linux may fall short | opened 2026-10-30 |
+| WT-1 | Full-day ingest, class A, one thread, at least 8.59 M records/s | Both | QuestDB 8.59 M rows/s at 100,000 hosts | https://questdb.com/blog/clickhouse-vs-questdb-comparison/ ingestion table | Vendor. r8a.8xlarge, 32 vCPU, 32 workers, TSBS `cpu-only`, uncompressed hot tier, default `nosync` | Context. Theirs is 32 workers on a server with no compression. Ours is one thread with compression, so Linux may fall short (written before the measurement; the measured figure is in [RESULTS.md](RESULTS.md#targets)) | opened 2026-10-30 |
 | WT-2 | Sustained ingest above 2,732,762 messages/s, the highest TotalView rate published | Both | `1ms_mps` 2,732,762, Dec 2024, row `Nasdaq TotalView-ITCH (FPGA)`. The plain `Nasdaq TotalView` row is 2,547,190 for Nov and 2,439,000 for Dec | Nasdaq bandwidth report, sheet `BandwidthDec24`, https://web.archive.org/web/20250123185610/https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/bandwidthreport.xls | Nasdaq live feed. The file calls these figures an average trading day in continuous trading, warns the open can run significantly higher, and does not define the columns | **Direct** for the domain. A floor, not a true peak | opened 2026-10-30 |
 | WT-3 | Class A ingest at least as fast as each comparison system | Both | None | Our harness | Rows visible to queries, not rows sent | **Relative** | n/a |
 | WT-4 | Class B ingest at least as fast as each comparison system, at stated flush granularity | Linux | None | **UNCONFIRMED** for any absolute figure | Looked at QuestDB docs and blogs: no throughput under `sync`. ArcticDB: no ingest figure. Arrow: no fsync in the writer | **Relative**. macOS class B is not like-for-like, because LMDB uses `F_FULLFSYNC` and QuestDB plain `fsync` | n/a |
+
+WT-3 and WT-4 are judged on both of a write's clocks, the total and engine-only, the total less
+`python_seconds` (`compare/README.md`, "A write's two times"). Their inputs are not alike on the
+Linux day. tick-store's input, the day's ITCH file, is made resident in memory before its write
+clock starts: in `results/compare/Linux-12302019-full-ede0176b10bb.json` each of its writes has
+`input_resident_pages_at_start` equal to `input_pages`, 2,014,504, and `device_bytes_read` of
+250,916,864 B (class A) and 274,239,488 B (class B) for the headline. The other systems' input, the
+day's export, 23,861,669,888 bytes in 5,825,603 pages, was taken as the page cache held it and read
+from the device inside the clock: at the headlines' clock start 2,259,585 (Parquet), 2,373,595
+(ArcticDB) and 2,533,467 (QuestDB) of its pages were resident for class A and 4,033 for class B,
+and `device_bytes_read`, the block device's sectors read machine-wide over the call, was
+19,501,752,320, 18,411,094,016 and 21,521,625,088 B for class A and 23,846,309,888,
+23,850,713,088 and 24,631,062,528 B for class B. Engine-only takes out reading the input and putting
+it in the form the system's call takes, but the device bytes are counted over the whole clock, so
+engine-only may hold them as well. Since this run's records show those device reads inside every
+other system's clock, the two-clock rule does not take the asymmetry out. Between the replaced run
+and this one, ArcticDB's class B total went from 123.6 s to 381.4 s and its engine-only time from
+42.6 s to 291.8 s; the cause of that move was not measured and is not known. This run's record shows
+that write starting with 4,033 of its input's 5,825,603 pages resident and reading 23,850,713,088 B
+from the device inside the clock. The replaced run's record keeps, of the class B writes, an input
+residency figure for tick-store's write (`input_resident`, 2,014,504 of 2,014,504 pages resident)
+and none for Parquet's, ArcticDB's and QuestDB's, and no device-read figure for any write; and of
+their read-backs, every system's: that the day's ITCH file and its export were evicted before it,
+with 0 of their 7,840,107 pages resident after (`inputs_evicted_before`). So that record cannot show
+what the cache held when ArcticDB's write started or how much it read. Each figure comes from one host, whose 15.33 GiB of memory is less than the export, and one write per class.
+A fair protocol would start every system's clock with its input in the same proven state: on this
+host every input evicted before the clock, tick-store's included, or on a host that can hold them
+every input resident, as on the slice, with more than one write per class. RESULTS.md gives these
+inputs beside each write verdict against another system.
 
 ## Query targets
 
@@ -153,46 +198,24 @@ Warm and cold are reported separately, with how cold was achieved and proven.
 ## Measured results for the other targets
 
 The Targets block of `RESULTS.md` is generated from `scripts/targets.json` and the committed results
-files, and `scripts/check.sh` fails if it goes stale. It holds every figure below. The decode
+files, and `scripts/check.sh` fails if it goes stale. The decode
 targets are under "Measured decode results". Linux figures are pinned to cpu4, from
-`results/compare/Linux-12302019-full-67ae574f5666.json`, at `67ae574`. macOS figures are
-unpinned, from `results/compare/macOS-12302019-full-tickstore-2503d1e7c5f6.json`, a full day of
-tick-store alone at `2503d1e`, with store code unchanged since `67ae574`. The CR figures come
+`results/compare/Linux-12302019-full-ede0176b10bb.json`, at `ede0176`, the freeze. The day it
+replaced, at `67ae574`, is kept in `results/compare/replaced/`, and a comparison verdict is judged
+on both: where they differ, RESULTS.md gives both runs and counts the less favourable. macOS
+figures are unpinned, from `results/compare/macOS-12302019-full-tickstore-ede0176b10bb.json`, a
+full day of tick-store alone at `ede0176`. The CR figures come
 from `results/codec-eval-12302019.json` and `results/store-size-12302019.json`.
 
-| ID | Host | Measured | Verdict |
-|---|---|---|---|
-| G-1 | Any | Bit-exact on 12302019 on both hosts and 10302019 on macOS, both stream hashes equal | Met |
-| G-2 | Any | A flipped bit is caught in a data block and in the footer, with CRCs on and off | Met |
-| G-3 | Any | All 13 targets clean for at least 1,801 s on macOS (NEON), and on Linux at AVX2 the 6 whose decode reaches the SIMD kernels, each comparing its kernel set with the scalar set inside the run, and the 3 that verify CRC32C through the SSE4.2 kernel, 7 targets in all, each clean for at least 1,801 s, at `ea1dde4` (`results/fuzz-g3-ea1dde4c02e4.json`) | Met |
-| G-4 | Any | Gorilla delta-of-delta and XOR built, exact, and measured | Met |
-| CR-1 | Any | 4.6930 | Met |
-| CR-2 | Linux | 1,758,240,768 bytes, against Parquet's smallest 3,191,406,592, ArcticDB's 5,666,115,584, QuestDB's 22,897,786,880 | Met |
-| CR-3 | Any | 18.76 bits in file order, 25.49 per locate, 22.82 in the store as built | Met in file order only; missed per locate and by the store |
-| CR-4 | Any | 15.25 bits in file order, 6.26 per locate, 4.61 in the store | Met per locate and by the store; missed in file order |
-| CR-5 | Any | Over Gorilla XOR on dollars 2.99 to 5.98 times; over the best Gorilla 1.24 to 2.12 | Met over XOR on dollars everywhere; over the best Gorilla, met per locate only |
-| CR-6 | Any | 6.11 to 9.22 bits in the estimate; in the store, `creation_ref` 11.36, `ref_distance` 7.56, `import_ref` 25.94 | Met in the estimate; the store misses on `creation_ref` and `import_ref` |
-| CR-7 | Any | Adds 2.61 to 3.69 bits and `U` 2.57 in the estimate, `E`, `C`, `X`, `P`, `Q`, `I` 3.91 to 7.76; in the store, `add_shares` 4.17, `reduce_shares` 7.28, `replace_shares` 2.90 | Met for adds and replaces in the estimate; the store meets on `replace_shares` only |
-| WT-1 | Linux | 1.376 M records/s, class A | Missed, 16.0% of 8.59 M |
-| WT-1 | macOS | 3.215 M records/s, class A | Missed, 37.4% of 8.59 M |
-| WT-2 | Linux | 1.376 M messages/s class A, 1.423 M class B | Missed |
-| WT-2 | macOS | 3.215 M messages/s class A, 3.208 M class B | Met, 17.6% and 17.4% over 2,732,762 |
-| WT-3 | Linux | 195.3 s, against Parquet 158.4, ArcticDB 120.1, QuestDB 273.6 | Met against QuestDB only |
-| WT-3 | macOS | No four-system day: it runs on Linux only | Not judged |
-| WT-4 | Linux | 188.9 s, against Parquet 266.3, ArcticDB 123.6, QuestDB 1,269.2 (not like-for-like) | Met against Parquet and QuestDB; missed against ArcticDB |
-| QL-1 | Linux | Q2 warm median 74.32 ms | Missed, 4.4 times 16.9 ms |
-| QL-1 | macOS | Q2 warm median 25.79 ms | Missed, 1.53 times 16.9 ms |
-| QL-2 | Linux | Q3 warm median 35.81 ms | Missed against 0.41 ms |
-| QL-2 | macOS | Q3 warm median 14.69 ms | Missed against 0.41 ms |
-| QL-3 | Linux | Q4 cold mean 308.83 ms | Missed against 10 ms |
-| QL-3 | macOS | Q4 cold mean 133.63 ms | Missed against 10 ms |
-| QL-4 | Linux | Lowest median and p99 on Q2 warm and cold, Q3 warm and cold, Q5 cold | Met on those five; missed on Q1 and Q4 warm and cold and on Q5 warm |
-| QL-4 | macOS | No four-system day: it runs on Linux only | Not judged |
+Each of these targets' verdicts, with its measured figures, the marks set beside it and, for a
+write against another system, where each system's input was, is in
+[RESULTS.md's targets table](RESULTS.md#targets). G-3 is judged at `8616263`, where the library code
+measured at `ede0176` is identical.
 
 ## Reference numbers
 
-These are context only. They are recorded so the write-up can cite them, and are not targets. A research subagent opened each
-source. The project session also opened the TritanDB, KX, ALP, VIREL and datafusion rows, but not Gorilla, Lemire, Stream VByte,
+These are context only. They are recorded so the write-up can cite them, and are not targets. Each source was opened.
+The TritanDB, KX, ALP, VIREL and datafusion rows were opened a second time, but not Gorilla, Lemire, Stream VByte,
 Agner Fog or TSM-Bench, since no target rests on them.
 
 | Value | Counted | Source | Measured on |
@@ -221,12 +244,15 @@ code it traces to, is `research/evidence/code-quality.md` section 16.
   arithmetic that cannot overflow; allocations bounded before trusting a count; exact count or an error; truncation at every byte
   length raises; unknown ids and widths rejected.
 - **On-disk format (F1-F7)**: fixed header with magic, version and size; explicit little-endian; per-block CRC32C verified by
-  default; one codec registry with retired ids reserved; old files stay readable; golden bytes both ways; incomplete files detected.
+  default; one codec registry with retired ids reserved; old files of a released format stay readable; golden bytes both ways;
+  incomplete files detected. Versions 1 and 2 of the ITCH store were never released, and are not read
+  ([docs/store.md](docs/store.md#sections)).
 - **API (A1-A3)**: spans and `[[nodiscard]]` results; a written over-read contract; view lifetimes tied to the mapping.
 - **SIMD (S1-S7)**: forcible scalar path; one shared prolog, kernel and tail driver; exact-size buffers under ASan; every width,
   offset and tail per kernel; a direct scalar-vs-kernel `memcmp`; no silent skips; no typed unaligned loads.
-- **Tests (T1-T4)**: one corrupt fixture per validated field; bit-exact float comparison; boundary lists at every bucket edge;
-  encoded size pinned.
+- **Tests (T1-T4)**: corrupt fixtures for the validated fields, but for those
+  [docs/NOTES.md](docs/NOTES.md#refusals-no-unit-test-names) lists as named by no unit test; bit-exact float comparison; boundary
+  lists at every bucket edge; encoded size pinned.
 - **Fuzzing (Z1-Z7)**: raw bytes reach decoders below the checksum; decode, re-encode, compare oracle; memory capped; seeds from the
   real encoder; reach measured; crashers become tests; at least 4 minutes per target on each change.
 - **CI (C1-C2)**: ASan and UBSan with no recover on all tests; TSan on concurrent tests; warnings as errors; every matrix axis

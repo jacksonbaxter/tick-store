@@ -1,0 +1,13 @@
+diff --git a/src/store/container.cpp b/src/store/container.cpp
+index aefe859..f53647a 100644
+--- a/src/store/container.cpp
++++ b/src/store/container.cpp
+@@ -293,7 +293,7 @@ std::expected<ContainerParser, StoreError> ContainerParser::open(std::span<const
+                                     footer_offset + kFooterSectionCount,
+                                     room / kSectionEntrySize, sections));
+     }
+-    room -= sections * kSectionEntrySize;
++    room -= sections * kSectionEntrySize + 1;
+     if (metadata_size != room) {
+         return std::unexpected(fail(StoreErrorKind::bad_footer, "metadata size",
+                                     footer_offset + kFooterMetadataSize, room, metadata_size));

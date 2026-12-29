@@ -1,0 +1,13 @@
+diff --git a/scripts/check_fuzz_resolved.py b/scripts/check_fuzz_resolved.py
+index d348b67..616aa83 100644
+--- a/scripts/check_fuzz_resolved.py
++++ b/scripts/check_fuzz_resolved.py
+@@ -59,7 +59,7 @@ def resolving(git):
+                 # A shallow clone may merely lack what an ABSENT or OUTSIDE answer names, which
+                 # check_fuzz.py's own words say; a refusal is no want of history, so its reason
+                 # is printed there too.
+-                said = shallow == "false" or answer.state == commit_ids.REFUSED
++                said = shallow == "false"
+                 if said and answer.form not in told:
+                     told.add(answer.form)
+                     print(f"check_fuzz_resolved: {answer.form[:12]} {answer.reason}",

@@ -1,0 +1,12 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+index 1c23310..42ffefe 100644
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -2200,7 +2200,6 @@ def measured_changes(root, first, second, names):
+                           "figures measure")
+         kinds.append(kind)
+     resolver = commit_ids.Resolver(root)
+-    first, second = resolved(resolver, first), resolved(resolver, second)
+     changed = set()
+     for specs in dict.fromkeys(check_ties.pathspecs(kind.measured, kind.excluded)
+                                for kind in kinds):

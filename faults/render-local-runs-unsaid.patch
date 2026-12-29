@@ -1,0 +1,13 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+index e8b6daa..b52690f 100644
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -4620,7 +4620,7 @@ def render_proofs(path, prover=None):
+                  f"{'its' if others == 1 else 'their'} `fault_arguments` "
+                  f"{'names' if others == 1 else 'name'}." if others else ".")
+     local = sum(1 for entry in entries if "ci_run" in entry and entry["ci_run"] is None)
+-    if local:
++    if local == len(entries):
+         text += (f" {counted_with(local, 'run')} of these "
+                  f"{'was' if local == 1 else 'were'} made on a machine outside CI.")
+     if prover is not None:

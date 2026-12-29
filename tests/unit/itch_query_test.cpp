@@ -25,12 +25,15 @@
 #include <deque>
 #include <expected>
 #include <format>
+#include <ios>
 #include <limits>
 #include <map>
 #include <optional>
 #include <random>
+#include <ostream>
 #include <span>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -953,6 +956,33 @@ TEST(QueryCli, UsageAndStoresThatDoNotOpen) {
     EXPECT_EQ(run({"x.tsc", "y.tsc", "--day", "12302019"}), harness::kExitUsageOrIo);
     const std::string missing = (dir / "missing.tsc").string();
     EXPECT_EQ(run({missing, "--day", "12302019"}), harness::kExitMismatch);
+    // A flag given twice is refused, never "the last one wins".
+    EXPECT_EQ(run({missing, "--day", "12302019", "--day", "10302019"}), harness::kExitUsageOrIo);
+    EXPECT_EQ(run({missing, "--day", "12302019", "--path", "exact", "--path", "indexed"}),
+              harness::kExitUsageOrIo);
+}
+
+// A stream every write to which fails, as a closed pipe or a full disk would.
+class FailingBuffer : public std::streambuf {
+protected:
+    int_type overflow(int_type /*c*/) override { return traits_type::eof(); }
+    std::streamsize xsputn(const char* /*s*/, std::streamsize /*n*/) override { return 0; }
+};
+
+// The worker's answers are its output: if they cannot be written, it must not exit 0.
+TEST(QueryCli, AnswersThatCannotBeWrittenAreAnError) {
+    const ::tick_store::test::ScratchDir dir;
+    const std::vector<itch::Message> messages{test::add(1, 5, 9, "AAPL")};
+    const auto path = dir / "one.tsc";
+    ::tick_store::test::write_file(path, test::store_of_messages(messages));
+    std::istringstream in{"{\"kind\":\"column_sum\"}\n{\"kind\":\"column_sum\"}\n"};
+    FailingBuffer failing;
+    std::ostream out{&failing};
+    harness::CliOutput output;
+    const std::string store_path = path.string();
+    const std::vector<std::string_view> arguments{store_path, "--day", "12302019"};
+    EXPECT_EQ(harness::run_query_cli(arguments, in, out, output), harness::kExitUsageOrIo);
+    EXPECT_TRUE(output.err.contains("cannot write")) << output.err;
 }
 
 TEST(QueryCli, RequestsOutOfRangeAnswerWithAnError) {
@@ -966,8 +996,20 @@ TEST(QueryCli, RequestsOutOfRangeAnswerWithAnError) {
         "{\"kind\":\"rows\",\"start_ns\":0,\"end_ns\":5,\"locate\":70000}\n"
         "{\"kind\":\"minute_aggregate\",\"start_ns\":0,\"end_ns\":5}\n"
         "{\"kind\":\"histogram\"}\n"
+        "{\"name\":\"Q9\"}\n"
         "{\"kind\":\"rows\",\"start_ns\":99999999999999999999}\n"
         "{\"kind\":\"rows\",\"start_ns\":5,\"end_ns\":6,\"locate\":1} trailing\n"
+        // A field present with the wrong type, or a window bound missing, is an error, never
+        // a default: 0 for a time, or -1, every locate.
+        "{\"kind\":\"rows\",\"start_ns\":\"34200000000000\",\"end_ns\":5}\n"
+        "{\"kind\":\"rows\",\"start_ns\":0,\"end_ns\":5,\"locate\":true}\n"
+        "{\"kind\":\"rows\",\"start_ns\":0,\"end_ns\":5,\"locate\":null}\n"
+        "{\"kind\":\"rows\",\"start_ns\":0,\"end_ns\":5,\"locate\":\"1\"}\n"
+        "{\"kind\":\"rows\",\"end_ns\":5}\n"
+        "{\"kind\":\"busiest_locate\",\"start_ns\":0}\n"
+        "{\"kind\":\"minute_aggregate\",\"start_ns\":0,\"locate\":1}\n"
+        "{\"kind\":\"histogram\",\"start_ns\":-1}\n"
+        "{\"kind\":\"histogram\",\"locate\":\"x\"}\n"
         "{\"kind\":\"rows\",\"start_ns\":5,\"end_ns\":6,\"locate\":1,\"flag\":true,\"none\":null}\n"};
     std::ostringstream out;
     harness::CliOutput output;
@@ -979,11 +1021,18 @@ TEST(QueryCli, RequestsOutOfRangeAnswerWithAnError) {
     for (std::string line; std::getline(answers, line);) {
         lines.push_back(line);
     }
-    ASSERT_EQ(lines.size(), 8U);
-    for (std::size_t i = 1; i <= 6; ++i) {
-        EXPECT_NE(json_field(lines[i], "error"), "") << lines[i];
+    ASSERT_EQ(lines.size(), 18U);
+    for (std::size_t i = 1; i <= 16; ++i) {
+        EXPECT_NE(json_field(lines[i], "error"), "") << i << ": " << lines[i];
     }
-    EXPECT_EQ(json_field(lines[7], "rows"), "1");
+    // An unknown kind, and no kind, are told so, not that they lack a window (review RD-1),
+    // nor about a field they were given (review RR-1).
+    for (const std::size_t i : {4U, 5U, 15U, 16U}) {
+        EXPECT_TRUE(lines[i].contains("kind must be rows, minute_aggregate, column_sum, "
+                                      "busiest_locate or quit"))
+            << lines[i];
+    }
+    EXPECT_EQ(json_field(lines[17], "rows"), "1");
 }
 
 }  // namespace

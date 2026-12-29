@@ -1,0 +1,12 @@
+diff --git a/.github/workflows/proof.yml b/.github/workflows/proof.yml
+index 32bb43b..763f763 100644
+--- a/.github/workflows/proof.yml
++++ b/.github/workflows/proof.yml
+@@ -20,6 +20,7 @@
+ name: Fault proof
+ 
+ on:
++  push:
+   workflow_dispatch:
+     inputs:
+       only:

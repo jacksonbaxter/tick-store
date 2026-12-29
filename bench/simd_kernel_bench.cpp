@@ -12,8 +12,9 @@
 // Two ways to run it:
 //
 //   run_bench.py drives one process per case, --case=NAME --report=PATH, through the
-//   measurement wrapper: ten repetitions of one pass each, a pass kPassCalls calls, then
-//   the same passes timed in batches for the latency histogram.
+//   measurement wrapper: ten repetitions of one pass each, a pass the whole number of
+//   rounds of kPassCalls calls sized to last at least 150 ms, then the same passes
+//   timed in batches for the latency histogram.
 //
 //   By hand, with no --case: every case of every width 0 to 64, under Google Benchmark's
 //   own iteration counts, for iteration only. --benchmark_filter picks cases.
@@ -22,8 +23,13 @@
 //
 //   B1  Every input comes from a fixed seed owned by its case, so a new case changes
 //       nothing about another's data.
-//   B2  Before any timing each case's output is compared by memcmp with the scalar set's
-//       on the same input, and again after the timed passes.
+//   B2  Before any timing each case's output is compared by memcmp with its reference,
+//       and again after the timed passes: the generated values for an unpack, the
+//       original sequence for the delta-of-delta reconstruct, its second differences for
+//       restore_copy, and the scalar set's output on the same input for the rest. Each
+//       case names its reference in the results (review A-7). The output is filled with a
+//       poison value after warm-up, outside every timed region, so the check after them
+//       sees a timed pass that wrote nothing (review A-4).
 //   B3  DoNotOptimize on the output after every call and ClobberMemory after every pass.
 //   B4  Values per second here; counters from `perf stat` around the same passes on
 //       Linux, marked unavailable on macOS.
@@ -36,6 +42,7 @@
 #include "tick_store/bench_support/build_info.hpp"
 #include "tick_store/bench_support/counter_gate.hpp"
 #include "tick_store/bench_support/latency_recorder.hpp"
+#include "tick_store/bench_support/pass_sizing.hpp"
 #include "tick_store/bench_support/resolution_guard.hpp"
 #include "tick_store/bench_support/timer.hpp"
 #include "tick_store/codec/int_transform.hpp"
@@ -80,8 +87,14 @@ namespace simd = tick_store::codec::simd;
 
 using Vector = std::array<std::uint64_t, codec::kVectorValues>;
 
-// Calls per timed pass: about 8.4 M values, some milliseconds at any rate here.
-constexpr std::size_t kPassCalls = 8192;
+// Calls per round: about 8.4 M values, 1 to 20 ms at any rate here.
+constexpr std::size_t kPassCalls = bs::kKernelRoundCalls;
+// A pass is sized to last at least bs::kKernelMinPassTime, 150 ms, so a case lasts about 10 s. At
+// one round a pass, a case lasted about a second, and on Linux a burst of 6 jiffies or more
+// on the pinned core's SMT sibling put 4 to 13 cases of 314 over check_results.py's 5% limit
+// (DS-4, docs/NOTES.md). A pass is whole rounds, so a value is measured as before, and a
+// case's calls are sized once, from untimed rounds, before its warm-up
+// (bench_support/pass_sizing.hpp).
 // Calls per latency batch: microseconds, far above either host's timer floor.
 constexpr std::size_t kBatchCalls = 16;
 constexpr int kRepetitions = 10;
@@ -95,14 +108,26 @@ constexpr unsigned kWidest = 64;
 constexpr unsigned kNarrowWidest = 21;
 
 // One kernel on one set: what it runs, how many values a call yields, and whether its
-// output matches the scalar set's.
+// output matches its reference, which `reference` names.
 struct Case {
     std::string name;
     std::uint64_t seed = 0;
     std::size_t values_per_call = codec::kVectorValues;
     std::function<void(std::size_t calls)> run;
     std::function<bool()> verify;
+    // Where run() writes, so poison() can overwrite what warm-up left there.
+    std::shared_ptr<Vector> out;
+    // What verify() compares the output with, for the results.
+    std::string_view reference;
 };
+
+constexpr std::string_view kGenerated = "the generated values the input packs";
+constexpr std::string_view kScalarSet = "the scalar set's output on the same input";
+
+// No case's answer is this value in all 1,024 places.
+constexpr std::uint64_t kPoison = 0xA5A5'A5A5'A5A5'A5A5ULL;
+
+void poison(const Case& c) { std::ranges::fill(*c.out, kPoison); }
 
 Case named(std::string name, std::uint64_t seed) {
     Case c;
@@ -150,6 +175,8 @@ Case unpack_case(const simd::Kernels& set, unsigned width) {
     const auto in = packed_vector(seed, width);
     const auto out = std::make_shared<Vector>();
     Case c = named(std::format("pfor_unpack/w={}/{}", width, level_name(set)), seed);
+    c.out = out;
+    c.reference = kGenerated;
     c.run = [&set, in, out, width](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             set.unpack_vector(in->bytes, width, *out);
@@ -174,6 +201,8 @@ Case linear_case(const simd::Kernels& set, unsigned width) {
     in->bytes.shrink_to_fit();
     const auto out = std::make_shared<Vector>();
     Case c = named(std::format("linear_unpack/w={}/{}", width, level_name(set)), seed);
+    c.out = out;
+    c.reference = kGenerated;
     c.run = [&set, in, out, width](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             set.unpack_linear(in->bytes, width, *out);
@@ -205,6 +234,8 @@ Case delta_case(const simd::Kernels& set, unsigned width, DeltaForm form) {
                                                      "pfor_delta_narrow"};
     Case c = named(std::format("{}/w={}/{}", kNames[static_cast<std::size_t>(form)], width,
                                level_name(set)), seed);
+    c.out = out;
+    c.reference = kScalarSet;
     c.run = [&set, in, out, width, form](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             switch (form) {
@@ -237,6 +268,8 @@ Case prefix_case(const simd::Kernels& set, std::string_view form_name,
     const auto reference = std::make_shared<Vector>(in->values);
     (void)scalar().prefix_sum(*reference, 0);
     Case c = named(std::format("prefix_sum/{}/{}", form_name, level_name(set)), seed);
+    c.out = out;
+    c.reference = kScalarSet;
     c.run = [in, out, form](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             *out = in->values;
@@ -255,6 +288,8 @@ Case for_case(const simd::Kernels& set, bool zigzag) {
     const auto reference = std::make_shared<Vector>(in->values);
     scalar().add_base(*reference, 12345, zigzag);
     Case c = named(std::format("{}/{}", zigzag ? "for_add_zigzag" : "for_add", level_name(set)), seed);
+    c.out = out;
+    c.reference = kScalarSet;
     c.run = [&set, in, out, zigzag](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             *out = in->values;
@@ -307,6 +342,8 @@ Case svb_case(const simd::Kernels& set) {
     const auto out = std::make_shared<Vector>();
     const auto ok = std::make_shared<bool>(true);
     Case c = named(std::format("svb_decode/{}", level_name(set)), seed);
+    c.out = out;
+    c.reference = kGenerated;
     c.run = [&set, in, out, ok](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             *ok = set.svb_decode(in->control, in->data, *out) && *ok;
@@ -341,6 +378,9 @@ Case dod_case(bool copy_only) {
     codec::delta_of_delta_encode(*values, *second);
     const auto out = std::make_shared<Vector>();
     Case c = named(copy_only ? "restore_copy/scalar" : "dod_reconstruct/scalar", seed);
+    c.out = out;
+    c.reference = copy_only ? std::string_view{"the second differences it copies"}
+                            : std::string_view{"the sequence the second differences encode"};
     c.run = [second, out, copy_only](std::size_t calls) {
         for (std::size_t i = 0; i < calls; ++i) {
             *out = *second;
@@ -409,13 +449,15 @@ struct Session {
     std::uint64_t gated_items = 0;
     std::uint64_t gated_ticks = 0;
     std::vector<std::uint64_t> warmup_pass_ticks;
+    // A whole number of rounds of kPassCalls, sized to last at least bs::kKernelMinPassTime.
+    std::size_t calls_per_pass = kPassCalls;
 };
 
 void warm_up(Session& session) {
     const bool record = session.warmup_pass_ticks.empty();
     for (int pass = 0; pass < kWarmupPasses; ++pass) {
         const std::uint64_t start = bs::read_ticks();
-        session.c->run(kPassCalls);
+        session.c->run(session.calls_per_pass);
         const std::uint64_t stop = bs::read_ticks();
         if (record) {
             session.warmup_pass_ticks.push_back(stop - start);
@@ -425,6 +467,7 @@ void warm_up(Session& session) {
 
 void throughput(benchmark::State& state, Session& session) {
     warm_up(session);
+    poison(*session.c);
     if (const auto opened = session.gate->enable(); !opened.has_value()) {
         state.SkipWithError(opened.error());
         return;
@@ -432,7 +475,7 @@ void throughput(benchmark::State& state, Session& session) {
     const std::uint64_t start = bs::read_ticks();
     for (const auto iteration : state) {
         static_cast<void>(iteration);
-        session.c->run(kPassCalls);
+        session.c->run(session.calls_per_pass);
         benchmark::ClobberMemory();
     }
     const std::uint64_t stop = bs::read_ticks();
@@ -441,10 +484,11 @@ void throughput(benchmark::State& state, Session& session) {
         return;
     }
     if (!session.c->verify()) {
-        state.SkipWithError("a timed pass did not match the scalar set");
+        // The case's own reference, not the scalar set for every case (review RA-4).
+        state.SkipWithError(std::format("a timed pass did not match {}", session.c->reference));
         return;
     }
-    const std::uint64_t items = kPassCalls * session.c->values_per_call;
+    const std::uint64_t items = session.calls_per_pass * session.c->values_per_call;
     session.gated_items += items * static_cast<std::uint64_t>(state.iterations());
     session.gated_ticks += stop - start;
     state.SetItemsProcessed(static_cast<std::int64_t>(items) * state.iterations());
@@ -454,9 +498,10 @@ void throughput(benchmark::State& state, Session& session) {
 
 void batch_latency(benchmark::State& state, Session& session) {
     warm_up(session);
+    poison(*session.c);
     for (const auto iteration : state) {
         static_cast<void>(iteration);
-        for (std::size_t done = 0; done < kPassCalls; done += kBatchCalls) {
+        for (std::size_t done = 0; done < session.calls_per_pass; done += kBatchCalls) {
             const std::uint64_t start = bs::read_ticks();
             session.c->run(kBatchCalls);
             const std::uint64_t stop = bs::read_ticks();
@@ -465,7 +510,8 @@ void batch_latency(benchmark::State& state, Session& session) {
         benchmark::ClobberMemory();
     }
     if (!session.c->verify()) {
-        state.SkipWithError("a timed pass did not match the scalar set");
+        // The case's own reference, not the scalar set for every case (review RA-4).
+        state.SkipWithError(std::format("a timed pass did not match {}", session.c->reference));
     }
 }
 
@@ -584,6 +630,7 @@ struct ReportInputs {
     json.field("sanitizers", build.sanitizers);
     json.field("commit", build.commit);
     json.field("tree_dirty", build.tree_dirty);
+    json.field("commit_source", build.commit_source);
     // Each case names the kernel set it ran last, as in pfor_unpack/w=13/neon.
     json.field("isa", std::format("{}, {} kernels", build.isa,
                                   std::string_view{c.name}.substr(c.name.rfind('/') + 1)));
@@ -604,9 +651,9 @@ struct ReportInputs {
     json.begin_object();
     json.field("input_seed", c.seed);
     json.field("items_per_call", static_cast<std::uint64_t>(c.values_per_call));
-    json.field("calls_per_pass", static_cast<std::uint64_t>(kPassCalls));
-    json.field("against", std::string_view{"the scalar set's output on the same input, memcmp, "
-                                           "before timing and after the timed passes"});
+    json.field("calls_per_pass", static_cast<std::uint64_t>(in.session.calls_per_pass));
+    json.field("against", std::format("{}, memcmp, before timing and after the timed passes",
+                                      c.reference));
     json.field("matched", true);
     json.end_object();
 
@@ -646,6 +693,16 @@ struct ReportInputs {
         json.end_object();
     }
     json.end_array();
+    // The percentiles the batch count cannot support, each with why (review A-3).
+    json.key("omitted_percentiles");
+    json.begin_array();
+    for (const bs::OmittedPercentile& point : in.latency.omitted) {
+        json.begin_object();
+        json.field("percentile", point.percentile);
+        json.field("reason", point.reason);
+        json.end_object();
+    }
+    json.end_array();
     json.end_object();
 
     json.end_object();
@@ -660,7 +717,21 @@ int fail(std::string_view message) {
     return kExitFailed;
 }
 
-// B2 before anything is timed: one call, then the scalar set's answer.
+// Whole rounds of kPassCalls, enough for a pass to last bs::kKernelMinPassTime by the fastest
+// of the untimed rounds bs::size_kernel_pass times, after another has warmed the caches and
+// the clock.
+[[nodiscard]] std::size_t sized_pass(const Case& c) {
+    c.run(kPassCalls);
+    return bs::size_kernel_pass([&c] {
+        const auto start = std::chrono::steady_clock::now();
+        c.run(kPassCalls);
+        return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now() - start)
+                                             .count());
+    });
+}
+
+// B2 before anything is timed: one call, then the check against its reference.
 [[nodiscard]] std::expected<void, std::string> verify_before(Case& c) {
     c.run(1);
     if (!c.verify()) {
@@ -675,12 +746,13 @@ int run_by_hand(std::vector<Case>& cases) {
             return fail(checked.error());
         }
         benchmark::RegisterBenchmark(c.name, [&c](benchmark::State& state) {
+            poison(c);
             for (const auto iteration : state) {
         static_cast<void>(iteration);
                 c.run(1);
             }
             if (!c.verify()) {
-                state.SkipWithError("a timed call did not match the scalar set");
+                state.SkipWithError(std::format("a timed call did not match {}", c.reference));
                 return;
             }
             state.SetItemsProcessed(static_cast<std::int64_t>(c.values_per_call) * state.iterations());
@@ -714,7 +786,7 @@ int run_case(const Options& options, Case& c) {
         return fail(recorder.error());
     }
     Session session{.c = &c, .gate = &*gate, .recorder = &*recorder, .gated_items = 0,
-                    .gated_ticks = 0, .warmup_pass_ticks = {}};
+                    .gated_ticks = 0, .warmup_pass_ticks = {}, .calls_per_pass = sized_pass(c)};
     const auto configure = [](benchmark::Benchmark* benchmark) {
         benchmark->Iterations(1)->Repetitions(kRepetitions)->UseRealTime()->Unit(
             benchmark::kMillisecond);

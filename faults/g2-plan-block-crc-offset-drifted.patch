@@ -1,0 +1,14 @@
+diff --git a/scripts/g2_plan.py b/scripts/g2_plan.py
+--- a/scripts/g2_plan.py
++++ b/scripts/g2_plan.py
+@@ -43,8 +43,8 @@
+ # reads either CRC32C (src/store/container.cpp, block_with and section_at).
+ FOOTER_FIXED_BYTES = 24     # kFooterFixedSize
+ BLOCK_ENTRY_BYTES = 32      # kBlockEntrySize
+-BLOCK_CRC = 24              # kBlockCrc
+-BLOCK_CODEC = 28            # kBlockCodec
++BLOCK_CRC = 20              # kBlockCrc
++BLOCK_CODEC = 24            # kBlockCodec
+ SECTION_ENTRY_BYTES = 64    # kSectionEntrySize
+ SECTION_CRC = 16            # kSectionCrc
+ CRC_BYTES = 4

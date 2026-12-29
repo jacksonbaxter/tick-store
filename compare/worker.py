@@ -44,23 +44,49 @@ def flush_report(system, layout):
 
 
 def step_ingest(system, request, layout):
+    """One write. Its input is made ready first, then its residency is read and the device's
+    counter started, all before the write's clock, and the counter is read once it returns."""
     columns = ColumnSet(request["columns"])
     settings = system.settings_in_force()
-    if request.get("full_day"):
+    inputs = system.input_paths(columns)
+    made_ready = system.ready_input(columns)
+    table = None if request.get("full_day") else arrow_table(columns, system.context.day)
+    at_start = coldcache.residency(layout, inputs)
+    if (system.name == "tickstore" or not request.get("full_day")) and \
+            at_start["resident_pages"] != at_start["pages"]:
+        # Review RF-11: tick-store's source on any run, and every input on the slice, is whole
+        # when the clock starts. Refused here, not hours later when the file is validated.
+        raise coldcache.ProofFailed(
+            f"{system.name}: {at_start['resident_pages']} of its input's {at_start['pages']} "
+            "pages were resident just before the write's clock, and all must be")
+    device = coldcache.write_counter(inputs[0], request.get("service_processes", {}))
+    if table is None:
         # A whole day streams: no day-sized table is ever built.
         timings = system.ingest_day(columns)
         rows = columns.records
     else:
-        table = arrow_table(columns, system.context.day)
         timings = system.ingest(columns, table)
         rows = table.num_rows
-    settings = settings + system.settings_after_ingest()
-    answer = {"timings": timings, "settings": settings, "rows": rows}
+    moved = device.delta()
+    timings["engine_only_seconds"] = timings["seconds"] - timings["python_seconds"]
+    timings["input_at_clock_start"] = {
+        "files": [path.name for path in inputs], "pages": at_start["pages"],
+        "resident_pages": at_start["resident_pages"], "page_size": at_start.get("page_size"),
+        "read": "mincore on a fresh mapping, after the input was made ready and just before the "
+                "write's clock", "made_ready": made_ready}
+    timings["device_read"] = {"bytes": moved["bytes"], "counter": moved["counter"],
+                              "slack": moved.get("slack", 0)}
+    if "by_process" in moved:
+        timings["device_read"]["by_process"] = moved["by_process"]
+    answer = {"timings": timings, "rows": rows}
     if request.get("flush_report"):
+        # Read before anything else runs (review F-11): tick-store's settings_after_ingest runs
+        # its tools, time in which writeback would clean pages the report should see.
         saved = system.dirty_paths
         system.dirty_paths = system.data_paths
         answer["flush"] = {**flush_report(system, layout), **system.flush_facts()}
         system.dirty_paths = saved
+    answer["settings"] = settings + system.settings_after_ingest()
     return answer
 
 
@@ -136,8 +162,10 @@ def python_floor(system):
 
 
 def step_warm_queries(system, request, layout):
-    """Every query, `repetitions` times, between two residency proofs. A whole day's store can
-    be larger than memory, so on a Linux day the proof is the query's own: see `warm_full_day`.
+    """Every query, `repetitions` times, between two residency proofs, each query first run
+    WARM_UP_RUNS times untimed, its answer checked, as on a day (review F-3), so that no timed
+    repetition is the engine's first call in this process. A whole day's store can be larger
+    than memory, so on a Linux day the proof is the query's own: see `warm_full_day`.
     tick-store's day off Linux keeps the residency proof (compare/run_system.py)."""
     proof = request.get("warm_proof", "process_reads")
     if request.get("full_day") and proof == "process_reads":
@@ -150,16 +178,29 @@ def step_warm_queries(system, request, layout):
     before = coldcache.residency(layout, paths)
     answers = {}
     for query in queries:
+        warm_up = timed_repetitions(system, query, truth, WARM_UP_RUNS)[0]
         with swap.Phase() as phase:
             seconds, engine, digest = timed_repetitions(system, query, truth, repetitions)
-        answers[query.name] = {"seconds": seconds, "digest": digest, "swap_timed": phase.counts}
+        answers[query.name] = {"seconds": seconds, "digest": digest, "swap_timed": phase.counts,
+                               "warm_up_runs": len(warm_up), "warm_up_seconds": warm_up}
         if None not in engine:
             answers[query.name]["engine_seconds"] = engine
     after = coldcache.residency(layout, paths)
-    proof = coldcache.proof_of_warm(before, after)
+    # The untimed runs that ran, the fewest of any query, not the constant (review RF-10).
+    proof = {**coldcache.proof_of_warm(before, after),
+             "warm_up_runs": min(answer["warm_up_runs"] for answer in answers.values())}
     floor = python_floor(system)
     facts = {query.name: system.scan_facts(query) for query in queries}
-    return {"queries": answers, "proof": proof, "floor_seconds": floor, "scan_facts": facts}
+    return {"queries": answers, "proof": proof, "floor_seconds": floor, "scan_facts": facts,
+            "open": worker_open(system, request)}
+
+
+def worker_open(system, request):
+    """The warm worker's open, timed once, outside every warm clock."""
+    return {"seconds": request.get("open_seconds"),
+            "reported_open_seconds": system.reported_open_seconds(),
+            "what": "the worker's system.open(), timed from Python before any query, and the "
+                    "open the engine reports where it reports one; no warm figure holds it"}
 
 
 def timed_repetitions(system, query, truth, repetitions):
@@ -233,7 +274,8 @@ def warm_full_day(system, request, layout):
             "discarded": attempts[:-1]}
     floor = python_floor(system)
     facts = {query.name: system.scan_facts(query) for query in queries}
-    return {"queries": answers, "proofs": proofs, "floor_seconds": floor, "scan_facts": facts}
+    return {"queries": answers, "proofs": proofs, "floor_seconds": floor, "scan_facts": facts,
+            "open": worker_open(system, request)}
 
 
 def engine_seconds(result):
@@ -241,13 +283,33 @@ def engine_seconds(result):
     return getattr(result, "engine_seconds", None)
 
 
+def resident_bytes(report):
+    return report["resident_pages"] * report["page_size"]
+
+
 def step_cold_query(system, request, layout):
+    """One cold query. The figure is the query's own clock, plus the store's open where the
+    system opens its store outside the query call and reports how long that took (tick-store):
+    a fresh process's open and the query. The store's resident bytes are read before the open
+    (by main) and again just before the query, both outside every clock, and the one read where
+    the clock starts is the proof's: before the open when the open is added to the figure, and
+    before the query otherwise, Parquet's open included, which its clock does not hold."""
     query = query_from_json(request["query"])
+    before_query = coldcache.residency(layout, system.read_paths())
     with swap.Phase() as phase:
         elapsed, result = timed_query(system, query)
     digest = digest_result(query, result)
     require_truth(query, digest, request["truth"], system.name)
-    return {"seconds": elapsed, "digest": digest, "engine_seconds": engine_seconds(result),
+    opened = system.reported_open_seconds() if system.open_inside_cold_clock else None
+    before_open = resident_bytes(request["store_before_open"])
+    return {"seconds": elapsed + (opened or 0.0), "query_seconds": elapsed,
+            "open_seconds": opened, "open_inside_clock": system.open_inside_cold_clock,
+            "resident_bytes_before_open": before_open,
+            "resident_bytes_before_query": resident_bytes(before_query),
+            # The open starts the clock only where it is added to the figure (review RF-8).
+            "resident_bytes_before_clock": (before_open if opened is not None
+                                            else resident_bytes(before_query)),
+            "digest": digest, "engine_seconds": engine_seconds(result),
             "swap_timed": phase.counts}
 
 
@@ -266,7 +328,12 @@ def main(argv):
                          full_day=request.get("full_day", False),
                          source=Path(source) if source else None)
     system = system_class(request["system"])(context)
+    if request["step"] == "cold_query":
+        # Before the open, which on some systems is inside the cold clock.
+        request["store_before_open"] = coldcache.residency(layout, system.read_paths())
+    started = time.perf_counter()
     system.open()
+    request["open_seconds"] = time.perf_counter() - started
     try:
         answer = STEPS[request["step"]](system, request, layout)
     finally:

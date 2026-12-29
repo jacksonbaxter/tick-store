@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index 4e5009d..e202432 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -549,7 +549,7 @@ def history_of(repo):
+     is. Anything else is a Refusal: a .git git cannot read, or a folder inside a checkout."""
+     repo = Path(repo)
+     # The tree's own folder name: `--repo .` has none of its own (review R9-5).
+-    name = repo.resolve().name
++    name = repo.name
+     if (repo / ".git").exists():
+         # git passes over a .git it cannot read and looks in the folders above: it finds the
+         # checkout around the tree, or, in a folder no checkout holds, none (review R7-5).

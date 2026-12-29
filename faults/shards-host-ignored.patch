@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..9d84be3 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -172,7 +172,7 @@ def chosen_faults(only, part=None):
+     """The faults a run is of: those named, or every listed one but those left for last; and of
+     these, one part's alone if it is named."""
+     if part:
+-        return [fault for fault in chosen_faults(only) if part_of(fault) == part]
++        return [fault for fault in chosen_faults(only) if part in RUNNERS]
+     if not only:
+         return [fault for fault in prove_checks.FAULTS
+                 if fault.id not in prove_checks.LEFT_FOR_LAST]

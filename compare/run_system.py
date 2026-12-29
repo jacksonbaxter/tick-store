@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from compare import coldcache, swap  # noqa: E402
+from compare import coldcache, repetitions, swap  # noqa: E402
 from compare.durability import CLASS_A, CLASSES, sync_tree  # noqa: E402
 from compare.layout import PINS_PATH, Layout, child_environment  # noqa: E402
 from compare.queries import (build_queries, full_day_facts, ground_truth,  # noqa: E402
@@ -47,14 +47,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKER = REPO_ROOT / "compare" / "worker.py"
 LINUX_CPUS = {4, 6}
 THREADS = 2
-WRITE_REPETITIONS = 3
-# A full-day write is one sustained run of minutes, and three of each class for every variant
-# would not fit the run: see "Full-day comparison" in compare/README.md.
-FULL_DAY_WRITE_REPETITIONS = 1
+# compare/repetitions.py holds them, so that the validator requires the same counts.
+WRITE_REPETITIONS = repetitions.WRITE
+FULL_DAY_WRITE_REPETITIONS = repetitions.FULL_DAY_WRITE
 # Rows per window of a full-day read-back: about 600 MB of Arrow at a time.
 READ_WINDOW_ROWS = 1 << 22
-WARM_REPETITIONS = 30
-COLD_REPETITIONS = 7
+WARM_REPETITIONS = repetitions.WARM
+COLD_REPETITIONS = repetitions.COLD
 # A cold repetition beside something else reading the store is run again, this many times at
 # most per query.
 COLD_RERUNS = 10
@@ -217,9 +216,15 @@ class Runner:
                 system.start_service()
                 settings = system.service_settings()
                 answer = self.worker(system, "ingest", columns=str(self.columns_dir),
-                                     flush_report=last)
+                                     flush_report=last,
+                                     service_processes=system.service_processes())
                 settle = system.settle() if last else {}
                 facts = system.service_facts() if last else {}
+                if last:
+                    # Parsed here, when the running service's facts are first read, so that
+                    # a version it cannot give stops the first class and not the whole part
+                    # after every class has run (review RP-6).
+                    self.system_class.versions_read([facts])
                 facts["requested"] = system.requested()
             finally:
                 service = system.stop_service()
@@ -227,6 +232,7 @@ class Runner:
                                 "peak_rss_bytes": answer["peak_rss_bytes"],
                                 "service": service})
         settings = settings + answer["settings"]
+        times = self.system_class.write_times(self.full_day)
         sync_tree(root)
         stored = coldcache.allocated_bytes(system.data_paths())
         stored["store_root_allocated_bytes"] = coldcache.allocated_bytes(
@@ -259,7 +265,7 @@ class Runner:
             verdict = whole if whole["status"] != PROVEN else verdict
         facts_of_class = system.flush_findings(system.durability_facts(), answer["flush"])
         return {"durability": {"class": durability, **facts_of_class, **verdict, "flush": flush},
-                "settings": settings, "write": summarise_writes(repetitions, self.pin),
+                "settings": settings, "write": summarise_writes(repetitions, self.pin, times),
                 "facts": facts, "stored": stored, "read_back": read_back,
                 "swap": {"write": write_phase.counts, "read_back": read_phase.counts}}, probe
 
@@ -286,7 +292,7 @@ class Runner:
         warm_phase.stop()
 
         cold_phase = swap.Phase().start()
-        cold, cold_engine, cold_swap, proofs, run_again = self.cold_runs(
+        cold, cold_engine, cold_swap, proofs, run_again, parts = self.cold_runs(
             variant, system, root, paths, queries, truth)
         cold_phase.stop()
 
@@ -297,6 +303,8 @@ class Runner:
                 "digest": warm_query["digest"], "matches_ground_truth": True,
                 "scan": warm["scan_facts"][query.name],
                 "warm": {**latency(warm_query["seconds"]),
+                         **({"warm_up_seconds": warm_query["warm_up_seconds"]}
+                            if "warm_up_seconds" in warm_query else {}),
                          "proof": (warm["proofs"][query.name]
                                    if self.warm_proof == PROCESS_READS else warm["proof"]),
                          "swap_timed": swap.timed([warm_query["swap_timed"]])},
@@ -312,8 +320,16 @@ class Runner:
                 results[query.name]["warm"]["engine"] = latency(warm_query["engine_seconds"])
             if None not in cold_engine[query.name]:
                 results[query.name]["cold"]["engine"] = latency(cold_engine[query.name])
+            opens = parts[query.name]["open_seconds_by_repetition"]
+            if opens and None not in opens:
+                # The store's open, added to the query: both parts, repetition by repetition.
+                results[query.name]["cold"]["parts"] = {
+                    **parts[query.name],
+                    "what": "each cold figure is the open the engine reported plus the query's "
+                            "round trip"}
         floor = latency(warm["floor_seconds"])
         phases = {"warm_queries": warm_phase.counts, "cold_queries": cold_phase.counts}
+        self.warm_open = warm["open"]
         return results, floor, warm["peak_rss_bytes"], self.after_queries(system), phases
 
     def cold_runs(self, variant, system, root, paths, queries, truth):
@@ -321,6 +337,8 @@ class Runner:
         not counted and runs again, at most COLD_RERUNS times per query; the pages each such
         run saw the store gain are kept."""
         cold = {query.name: [] for query in queries}
+        parts = {query.name: {"open_seconds_by_repetition": [],
+                              "query_seconds_by_repetition": []} for query in queries}
         cold_engine = {query.name: [] for query in queries}
         cold_swap = {query.name: [] for query in queries}
         proofs = {query.name: [] for query in queries}
@@ -341,8 +359,10 @@ class Runner:
                 proofs[query.name].append(proof)
                 cold[query.name].append(answer["seconds"])
                 cold_engine[query.name].append(answer.get("engine_seconds"))
+                parts[query.name]["open_seconds_by_repetition"].append(answer["open_seconds"])
+                parts[query.name]["query_seconds_by_repetition"].append(answer["query_seconds"])
                 cold_swap[query.name].append(answer["swap_timed"])
-        return cold, cold_engine, cold_swap, proofs, run_again
+        return cold, cold_engine, cold_swap, proofs, run_again, parts
 
     def cold_repetition(self, system, root, paths, query, truth):
         """One cold run: the store flushed and evicted, the service started, the query, the
@@ -360,6 +380,9 @@ class Runner:
         finally:
             system.stop_service()
         proof = coldcache.proof_of_cold(evicted, after, device.delta())
+        proof.update({key: answer[key] for key in (
+            "open_inside_clock", "resident_bytes_before_clock", "resident_bytes_before_open",
+            "resident_bytes_before_query")})
         return answer, proof, coldcache.refilled_pages(self.layout, paths)
 
     def clear_page_cache(self, root, paths):
@@ -460,12 +483,14 @@ class Runner:
             entry["query_store_class"] = CLASSES[-1]
             entry["python_floor"] = {**floor, "what": "the same Python call over an empty "
                                                       "window: the path's cost, with no data"}
+            entry["warm_worker_open"] = self.warm_open
             entry["query_worker_peak_rss_bytes"] = peak
             entry["swap"] = phases
             if extra is not None:
                 entry["after_queries"] = extra
             out["variants"][variant] = entry
             shutil.rmtree(self.stores / variant, ignore_errors=True)
+        out["versions"] = self.versions(out["variants"])
         out["swap_by_phase"] = swap_by_phase(out["variants"])
         out["queries"] = [query_to_json(query) for query in queries]
         out["truth"] = truth
@@ -477,6 +502,12 @@ class Runner:
                                        "samples": len(self.memory_seen)}
                                       if self.memory_seen else "not-available")
         return out
+
+    def versions(self, variants):
+        """The system's versions, with those its running service gave in each class."""
+        facts = [entry["facts"] for variant in variants.values()
+                 for entry in variant["classes"].values()]
+        return {**self.system_class.versions(), **self.system_class.versions_read(facts)}
 
     def window_end_ns(self):
         hours, minutes, seconds = (int(part) for part in self.pin["to"].split(":"))
@@ -495,21 +526,68 @@ def swap_by_phase(variants):
                                        for variant in variants.values()))}
 
 
+def tail_rank(count):
+    """The nearest rank of the 99th percentile among `count` runs, from 1."""
+    return max(1, -(-99 * count // 100))
+
+
+def tail_label(count, rank):
+    """What the tail figure is. Below 100 runs the nearest rank is the last run."""
+    if rank == count:
+        return f"slowest of {count}"
+    return f"99th percentile, nearest rank: run {rank} of {count}"
+
+
 def latency(seconds):
-    """Nearest-rank p99, so that a small n gives a value that really occurred."""
+    """The median and the tail figure, `tail_us`: the 99th percentile by nearest rank, so that
+    it is a value that really occurred. Below 100 runs that rank is the last, so the tail figure
+    is the slowest run, and the block says so, with n and the rank used: at 30 warm and 7 cold
+    repetitions it is the slowest of 30 and the slowest of 7, never a 1% tail. `p99_us` holds
+    the same figure under its old name, which the committed files and the generator use. Every
+    repetition's seconds are kept, in the order they ran, so that a validator can recompute
+    each figure."""
     ordered = sorted(seconds)
-    rank = max(0, -(-99 * len(ordered) // 100) - 1)
-    return {"n": len(ordered), "median_us": statistics.median(ordered) * 1e6,
-            "p99_us": ordered[rank] * 1e6, "mean_us": statistics.fmean(ordered) * 1e6,
-            "min_us": ordered[0] * 1e6, "max_us": ordered[-1] * 1e6}
+    count = len(ordered)
+    rank = tail_rank(count)
+    tail = ordered[rank - 1] * 1e6
+    return {"n": count, "median_us": statistics.median(ordered) * 1e6,
+            "tail_us": tail, "tail_rank": rank, "tail_is_slowest": rank == count,
+            "tail": tail_label(count, rank), "p99_us": tail,
+            "mean_us": statistics.fmean(ordered) * 1e6,
+            "min_us": ordered[0] * 1e6, "max_us": ordered[-1] * 1e6,
+            "seconds_by_repetition": list(seconds)}
 
 
-def summarise_writes(repetitions, pin):
+def summarise_writes(repetitions, pin, times):
+    """The medians, and every repetition's own times beside them, so that each median can be
+    recomputed. Each repetition also keeps its engine-only seconds, how much of its input was
+    resident when its clock started and the device bytes read while it ran (review F-2), and
+    `times` says what the total and the engine-only seconds hold on this system."""
     seconds = [item["timings"]["seconds"] for item in repetitions]
     median = statistics.median(seconds)
     field = {key: statistics.median(item["timings"][key] for item in repetitions)
              for key in ("engine_seconds", "python_seconds")}
+    by_repetition = [{key: item["timings"][key]
+                      for key in ("seconds", "engine_seconds", "python_seconds")}
+                     for item in repetitions]
+    for entry, item in zip(by_repetition, repetitions, strict=True):
+        timings = item["timings"]
+        if "engine_only_seconds" in timings:
+            entry.update({"engine_only_seconds": timings["engine_only_seconds"],
+                          "input_pages": timings["input_at_clock_start"]["pages"],
+                          "input_resident_pages_at_start":
+                              timings["input_at_clock_start"]["resident_pages"],
+                          "device_bytes_read": timings["device_read"]["bytes"],
+                          "device_counter": timings["device_read"]["counter"]})
+            if "by_process" in timings["device_read"]:
+                # Review RV-7: on macOS, each process's reads, for every repetition.
+                entry["device_read_by_process"] = timings["device_read"]["by_process"]
+    engine_only = [entry["engine_only_seconds"] for entry in by_repetition
+                   if "engine_only_seconds" in entry]
+    if len(engine_only) == len(by_repetition):
+        field["engine_only_seconds_median"] = statistics.median(engine_only)
     return {"repetitions": len(seconds), "seconds": seconds, "seconds_median": median,
+            "by_repetition": by_repetition, "times": times,
             "records_per_second_median": pin["message_count"] / median,
             "bytes_per_second_median": pin["size"] / median, **field,
             "python_note": repetitions[0]["timings"]["python_note"],

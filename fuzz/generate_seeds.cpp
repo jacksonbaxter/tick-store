@@ -18,6 +18,7 @@
 // seeds follow the code (Z4). Corrupt seeds are those same bytes cut, extended or
 // relabelled, one for each way the decoders and the parser can refuse an input.
 
+#include "bound_seeds.hpp"
 #include "codec_oracles.hpp"
 #include "columns_oracles.hpp"
 #include "container_oracles.hpp"
@@ -166,6 +167,14 @@ public:
     void add(std::span<const std::byte> bytes) {
         write_seed(dir_ / std::format("seed-{:05}", next_++), bytes);
     }
+
+    // A seed under a name of its own, which a runner can pick out (fuzz/bound_seeds.txt).
+    void add_named(std::string_view name, std::span<const std::byte> bytes) {
+        write_seed(dir_ / name, bytes);
+        ++next_;
+    }
+
+    [[nodiscard]] const std::filesystem::path& dir() const noexcept { return dir_; }
 
     [[nodiscard]] std::size_t count() const noexcept { return next_; }
 
@@ -549,6 +558,29 @@ void write_itch_store_seeds(SeedDir& seeds) {
             }
         }));
     }
+    // A reference distance one past its locate's list: an add, then an execution of it, is
+    // stored as distance 1 against a list of 1; made 2 and rebuilt with valid CRCs, it reaches
+    // the decoder's bound on the list from the first input instead of by chance.
+    const MessageHeader at_one{1, 0, 34'200'000'000'000ULL};
+    const std::vector<Message> named{AddOrder{at_one, 77, ch('B'), 100, kStock, Price4{100'000}},
+                                     OrderExecuted{at_one, 77, 10, 1}};
+    seeds.add(with_itch_store_part(written_itch_store(named, {}, 8), [](Parts& blocks, Parts&) {
+        for (st::ContainerPart& block : blocks) {
+            const auto metadata = st::parse_column_metadata(block.metadata, 0);
+            if (!metadata.has_value() || metadata->column != st::Column::ref_distance) {
+                continue;
+            }
+            const std::vector<std::uint64_t> past{2};
+            auto chunks = st::encode_column(st::Column::ref_distance, past);
+            if (!chunks.has_value() || chunks->size() != 1) {
+                throw std::runtime_error("ref_distance does not re-encode");
+            }
+            block.codec = chunks->front().codec;
+            block.bytes = std::move(chunks->front().bytes);
+            return;
+        }
+        throw std::runtime_error("no ref_distance block");
+    }));
     // Cuts at the header, inside the data and inside the footer.
     for (const std::size_t cut : {std::size_t{0}, std::size_t{16}, base.size() / 2, base.size() - 1}) {
         seeds.add(std::span{base}.first(cut));
@@ -765,54 +797,10 @@ Bytes text_offset_past_its_file(const std::vector<Bytes>& payloads) {
     return seed;
 }
 
-// A day-like stream for the query engine: adds, executions, cancels, deletes, replaces and
-// trades over a few locates, system events on locate 0, ties in time and orders named
-// across segments, enough records for several seek groups.
+// The query seeds' day (fuzz/bound_seeds.hpp, which builds that target's costliest inputs
+// from it too).
 std::vector<Message> query_messages(std::size_t records) {
-    std::vector<Message> out;
-    out.reserve(records);
-    std::uint64_t state = 11;
-    std::vector<std::vector<std::uint64_t>> live(6);
-    std::uint64_t next = 9'000;
-    std::uint64_t time = 34'199'000'000'000ULL;
-    for (std::size_t i = 0; i < records; ++i) {
-        state = (state * 6364136223846793005ULL) + 1442695040888963407ULL;
-        time += (state >> 61U) == 0 ? 0 : (state >> 40U) % 2'000'000;
-        const auto locate = static_cast<std::uint16_t>(1 + ((state >> 33U) % 5));
-        const MessageHeader h{locate, static_cast<std::uint16_t>(i % 3), time};
-        std::vector<std::uint64_t>& orders = live[locate];
-        const std::uint64_t pick = (state >> 20U) % 16;
-        const auto price = Price4{static_cast<std::uint32_t>(100'000 + ((state >> 44U) % 900))};
-        if (pick == 15) {
-            out.emplace_back(SystemEvent{MessageHeader{0, 0, time}, ch('Q')});
-            continue;
-        }
-        if (orders.empty() || pick < 6) {
-            out.emplace_back(AddOrder{h, next, (state & 1U) != 0 ? ch('B') : ch('S'),
-                                      static_cast<std::uint32_t>(100 * (1 + (state >> 58U))),
-                                      i % 1'000 == 999 ? alpha<8>("OTHER   ") : kStock, price});
-            orders.push_back(next++);
-            continue;
-        }
-        const std::size_t at = (state >> 8U) % orders.size();
-        const std::uint64_t named = (state >> 7U) % 23 == 0 ? next + 77 : orders[at];
-        if (pick < 9) {
-            out.emplace_back(OrderExecuted{h, named, 10, 90'000 + i});
-        } else if (pick < 10) {
-            out.emplace_back(OrderExecutedWithPrice{h, named, 5, 90'000 + i, ch('Y'), price});
-        } else if (pick < 11) {
-            out.emplace_back(OrderReplace{h, named, next, 100, price});
-            orders[at] = next++;
-        } else if (pick < 12) {
-            out.emplace_back(OrderCancel{h, named, 5});
-        } else if (pick < 14) {
-            out.emplace_back(OrderDelete{h, named});
-            orders.erase(orders.begin() + static_cast<std::ptrdiff_t>(at));
-        } else {
-            out.emplace_back(Trade{h, named, ch('B'), 100, kStock, price, 70'000 + i});
-        }
-    }
-    return out;
+    return tick_store::bound_seeds::day_messages(records);
 }
 
 // Stores for the query engine at segment sizes up to its fuzzing cap, one holding records
@@ -1422,6 +1410,23 @@ void add_dict_refusals(SeedDir& seeds) {
     add(2, kSorted, {100, 200, 300}, {0, 1, 2, 0}, "");
     add(2, kSorted, {100, 100, 300}, {0, 1, 2}, "dict entry order");
     add(2, kSorted, {300, 200, 100}, {0, 1, 2}, "dict entry order");
+    // A valid ranked block whose 32,768 entries, k * 2^48, all share one slot of the
+    // decoder's repeat check, each used once, the dictionary and the indices delta-coded so
+    // the block is 738 bytes: the input that made the check K^2 / 2 probes (B-1 of the final
+    // review). Also kept as crashers/dictionary/timeout-entries-in-one-hash-slot.
+    constexpr PforOptions kDeltas{.transform = IntTransform::delta, .adaptive_scale = false,
+                                  .patch = true};
+    constexpr std::uint32_t kInOneSlot = 32'768;
+    Words in_one_slot;
+    Words each_once;
+    for (std::uint64_t k = 0; k < kInOneSlot; ++k) {
+        in_one_slot.push_back((k + 1) << 48U);
+        each_once.push_back(k);
+    }
+    add_checked(seeds, &tick_store::codec::decode_dict_block,
+                nested_block(kInOneSlot, fixed_fields(0, kInOneSlot),
+                             {{in_one_slot, kDeltas}, {each_once, kDeltas}}),
+                "");
 }
 
 // Each refusal of the run-length decoder's own checks: runs not maximal, and lengths one
@@ -1486,6 +1491,21 @@ int main(int argc, char** argv) {
     add_dict_refusals(dict);
     write_low_cardinality_seeds(rle, tick_store::codec::oracle::detail::kRleEncoders);
     add_rle_refusals(rle);
+    // The costliest inputs of the bounded and the codec targets, under their names
+    // (fuzz/bound_seeds.hpp).
+    for (const auto& seed : tick_store::bound_seeds::kBoundSeeds) {
+        bool written = false;
+        for (SeedDir* dir :
+             {&pfor, &svb, &dict, &rle, &timestamps, &xor_words, &itch_store, &itch_query}) {
+            if (dir->dir().filename() == seed.seeds) {
+                dir->add_named(seed.name, seed.make());
+                written = true;
+            }
+        }
+        if (!written) {
+            throw std::runtime_error(std::format("no seed folder {}", seed.seeds));
+        }
+    }
     std::println("wrote {} message, {} frame, {} store, {} container, {} itch_store, {} itch_query, {} columns, "
                  "{} gorilla_timestamps, {} gorilla_xor, {} pfor, {} stream_vbyte, "
                  "{} dictionary and {} run_length seeds",

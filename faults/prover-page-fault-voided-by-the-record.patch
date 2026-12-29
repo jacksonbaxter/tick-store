@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..a334a88 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4056,7 +4056,7 @@ def head_blobs():
+             meta, path = entry.split("\t", 1)
+             blobs[path] = meta.split()[2]
+     if "README.md" in blobs:
+-        page = without_proofs_paragraph(committed_text("HEAD", "README.md"))
++        page = committed_text("HEAD", "README.md")
+         blobs["README.md"] = hashlib.sha256(page.encode()).hexdigest()
+     return blobs
+ 

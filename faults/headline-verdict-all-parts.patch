@@ -1,12 +1,21 @@
 diff --git a/scripts/render_results.py b/scripts/render_results.py
 --- a/scripts/render_results.py
 +++ b/scripts/render_results.py
-@@ -772,7 +772,7 @@
-             if wanted:
-                 parts = [part for part in parts if part[0] in wanted]
-             labels.update(part[0] for part in parts)
--            verdict = verdict_of(parts)
-+            verdict = verdict_of(every)
-             host = row["host"] if row["host"] != "any" else hosts_of(part[4] for part in parts)
-         except (TargetError, KeyError, TypeError, ZeroDivisionError) as error:
-             raise TargetError(f"headline {name}: {error}") from error
+@@ -3084,7 +3084,7 @@
+                               "bar comes from, before what was measured")
+     for key in ("what", "source"):
+         no_typed_figure(entry[key], hosts, f"its {key} {entry[key]!r}")
+-    _, parts = shown_parts(entry, row, root)
++    every, parts = shown_parts(entry, row, root)
+     held = [part[0] for part in parts if isinstance(counted(part), NotCounted)]
+     if held:
+         raise TargetError(f"it shows ({held[0]}), {NOT_COUNTED_SHORT}: a part no run confirms "
+@@ -3092,7 +3092,7 @@
+     bar, measured = filled([entry["bar"], entry["measured"]], entry, row, parts, hosts,
+                            "its bar and measured", value_marks(entry, parts, root, row))
+     return (entry["what"], f"{bar} ({entry['source']})", measured,
+-            screen_verdict(parts, row)), parts
++            screen_verdict(every, row)), parts
+ 
+ 
+ def render_headline(definitions_path, root):

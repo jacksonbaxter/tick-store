@@ -10,6 +10,7 @@ the message naming that rule. Both hosts' valid files are shown passing first.
 """
 
 import copy
+import hashlib
 import json
 import shutil
 import subprocess
@@ -25,7 +26,16 @@ sys.path.insert(0, str(REPO_ROOT))
 from compare import variant_rule  # noqa: E402
 SCRATCH_ROOT = REPO_ROOT / "build" / "test_check_compare"
 
-COMMIT = "0123456789abcdef0123456789abcdef01234567"
+# The fixtures stand for the committed protocol 1 files, so they carry one of their commits:
+# a file that states no protocol is valid only from those (review RF-1).
+COMMIT = "67ae574f566674b883e9199b375f88e12dbeeeca"
+OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+# What check_compare.py says of a file that states no protocol and whose name the pins file does
+# not pin to the SHA-256 of its bytes (reviews RV-6 and RF-1).
+PROTOCOL_1_UNPINNED = ("header.protocol: none stated, and a file may state none only if the "
+                       "pins file pins its name to the SHA-256 of its bytes under "
+                       "protocol_1_comparison_files, which scripts/data_pins.json does for no "
+                       "file")
 SHA = "ab" * 32
 MESSAGES = 1000
 BYTES = 20000
@@ -126,7 +136,8 @@ def class_entry(system, name, host):
         "settings": settings_of(system, name),
         "write": {"seconds_median": 2.0, "records_per_second_median": MESSAGES / 2.0,
                   "python_seconds": 0.1, "engine_seconds": 1.9, "python_note": "n",
-                  "peak_rss_bytes_client": 1000},
+                  "peak_rss_bytes_client": 1000, "repetitions": WRITE_RUNS,
+                  "seconds": [2.1, 2.0, 1.9]},
         "stored": {"allocated_bytes": 10000, "ratio_stored_over_source": 10000 / BYTES,
                    "method": "st_blocks", "denominator": "the slice's source bytes",
                    "measured": "at rest"},
@@ -143,21 +154,28 @@ def class_entry(system, name, host):
     return entry
 
 
+# The harness's repetitions, which every reported file holds (review F-5).
+WARM_RUNS = 30
+COLD_RUNS = 7
+WRITE_RUNS = 3
+FULL_DAY_WRITE_RUNS = 1
+
+
 def query_entry(name, system=None):
     cold_proof = {"resident_after_eviction": 0, "evicted_pages": 10, "method": "m",
                   "resident_bytes_after_run": 4096, "device_bytes_read": 8192, "device_slack": 0}
     entry = {"digest": digest(name), "matches_ground_truth": True,
              "scan": {"rows_decoded": 5},
-             "warm": {"n": 3, "median_us": 10.0, "p99_us": 12.0,
+             "warm": {"n": WARM_RUNS, "median_us": 10.0, "p99_us": 12.0,
                       "proof": {"pages": 8, "resident_before": 8, "resident_after": 8},
                       "swap_timed": {**swap_counts(0, 4), "flagged": False}},
-             "cold": {"n": 2, "median_us": 100.0, "p99_us": 110.0,
-                      "proofs": [cold_proof, dict(cold_proof)],
+             "cold": {"n": COLD_RUNS, "median_us": 100.0, "p99_us": 110.0,
+                      "proofs": [dict(cold_proof) for _ in range(COLD_RUNS)],
                       "swap_timed": {**swap_counts(2, 0), "flagged": True,
-                                     "pages_in_by_repetition": [0, 2]}}}
+                                     "pages_in_by_repetition": [0] * (COLD_RUNS - 1) + [2]}}}
     if system == "tickstore":
-        entry["warm"]["engine"] = {"n": 3, "median_us": 9.0}
-        entry["cold"]["engine"] = {"n": 2, "median_us": 90.0}
+        entry["warm"]["engine"] = {"n": WARM_RUNS, "median_us": 9.0}
+        entry["cold"]["engine"] = {"n": COLD_RUNS, "median_us": 90.0}
     return entry
 
 
@@ -236,6 +254,29 @@ def valid_document(host):
     }
 
 
+# The commits of the committed protocol 1 files, which the fixtures that state no protocol stand
+# for.
+PROTOCOL_1_FIXTURE_COMMITS = (COMMIT, "2503d1e7c5f68c657fab7c02ddb59c489b005c73")
+
+
+def pin_protocol_1(pins_path, folder):
+    """check_compare.py knows the committed protocol 1 files by their bytes, pinned in the pins
+    file (review RV-6). A fixture that states no protocol, with one of their commits, stands for
+    one of them, so each such file in `folder` is pinned as written."""
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    pinned = {}
+    for path in sorted(folder.glob("*.json")):
+        try:
+            header = json.loads(path.read_text(encoding="utf-8")).get("header")
+        except (AttributeError, json.JSONDecodeError):
+            continue
+        if isinstance(header, dict) and "protocol" not in header and \
+                header.get("commit") in PROTOCOL_1_FIXTURE_COMMITS:
+            pinned[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    pins["protocol_1_comparison_files"] = pinned
+    pins_path.write_text(json.dumps(pins), encoding="utf-8")
+
+
 class Harness(unittest.TestCase):
     def setUp(self):
         SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
@@ -246,12 +287,19 @@ class Harness(unittest.TestCase):
         self.capacity = self.directory / "capacity.json"
         self.capacity.write_text(json.dumps(CAPACITY), encoding="utf-8")
 
+    def validated(self, command):
+        """The validator's run, which may refuse the document but not crash on it: a fault
+        proven by a traceback lacking the message proves nothing of the rule (review RP-10)."""
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
     def run_on(self, document, host="macOS", capacity=None):
         path = self.directory / f"{host}-{SLICE}-{COMMIT[:12]}.json"
         path.write_text(json.dumps(document), encoding="utf-8")
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
-                               "--capacity", str(capacity or self.capacity), str(path)],
-                              check=False, capture_output=True, text=True)
+        pin_protocol_1(self.pins, self.directory)
+        return self.validated([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
+                               "--capacity", str(capacity or self.capacity), str(path)])
 
     def assert_fault(self, mutate, expected, host="macOS", capacity=None):
         document = copy.deepcopy(valid_document(host))
@@ -280,8 +328,39 @@ class Valid(Harness):
         result = self.run_on(valid_document("Linux"), "Linux", REPO_ROOT / CAPACITY_FILE)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_validator_that_crashes_fails_the_test_that_ran_it(self):
+        # Review RP-10: a crash exits 1, as a refusal does, and is no proof of a rule.
+        with self.assertRaises(AssertionError):
+            self.validated([sys.executable, "-I", "-c", "import sys; sys.exit(1 + {}['key'])"])
+
+
+def a_of(document, system="questdb"):
+    return document["systems"][system]["variants"]["v"]["classes"]["A"]
+
 
 class Faults(Harness):
+    # Class A's proof (review F-6).
+
+    def test_a_parquet_class_a_proven_with_the_harness_flush_made(self):
+        for scope in ("probe", "full_ingest"):
+            with self.subTest(scope=scope):
+                def fault(document, scope=scope):
+                    a_of(document, "parquet")["durability"]["flush"][scope]["harness_flushes"] = 2
+                self.assert_fault(fault, "parquet.v.A.durability: class A claimed with 2 harness "
+                                         f"flushes in {scope}")
+
+    def test_a_class_a_proven_with_no_dirty_page_in_its_probe(self):
+        # Class B NOT PROVEN, so the control rule, which reads the same probe, does not fire.
+        for system in ("arcticdb", "questdb"):
+            for dirty in (0, None):
+                with self.subTest(system=system, dirty=dirty):
+                    def fault(document, system=system, dirty=dirty):
+                        a_of(document, system)["durability"]["flush"]["probe"][
+                            "data_dirty_pages"] = dirty
+                        b_of(document, system)["durability"]["status"] = "NOT PROVEN"
+                    self.assert_fault(fault, f"{system}.v.A.durability: class A claimed with "
+                                             f"{dirty} dirty pages in its probe")
+
     # Settings.
 
     def test_a_setting_that_differs(self):
@@ -506,6 +585,30 @@ class Faults(Harness):
             q1_of(document)["cold"]["proofs"][1]["device_bytes_read"] = 1
         self.assert_fault(fault, "the device read 1 bytes")
 
+    # Review F-5: a reported file holds the harness's own repetitions, never fewer.
+
+    def test_a_reported_file_with_one_warm_and_one_cold_repetition(self):
+        def fault(document):
+            for system in document["systems"].values():
+                for query in system["variants"]["v"]["queries"].values():
+                    query["warm"]["n"] = query["cold"]["n"] = 1
+                    query["cold"]["proofs"] = query["cold"]["proofs"][:1]
+                    query["cold"]["swap_timed"]["pages_in_by_repetition"] = [2]
+                    for kind in ("warm", "cold"):
+                        if "engine" in query[kind]:
+                            query[kind]["engine"]["n"] = 1
+        self.assert_fault(fault, "parquet.v.queries.Q1.warm: 1 repetitions, and a reported file "
+                                 "runs 30")
+        self.assert_fault(fault, "tickstore.v.queries.Q5.cold: 1 repetitions, and a reported "
+                                 "file runs 7")
+
+    def test_a_slice_written_once(self):
+        def fault(document):
+            write = b_of(document, "arcticdb")["write"]
+            write["repetitions"], write["seconds"] = 1, [2.0]
+        self.assert_fault(fault, "arcticdb.v.B.write: 1 repetitions, and a reported slice file "
+                                 "writes 3")
+
     # Class B.
 
     def test_class_b_claimed_with_dirty_pages(self):
@@ -571,6 +674,15 @@ class Faults(Harness):
         def fault(document):
             document["header"]["load_lines"] = []
         self.assert_fault(fault, "no load lines")
+
+    def test_load_lines_that_are_not_a_list(self):
+        # Review E-2: nothing else in a comparison file reads the load lines, so a string held
+        # no proof that the run held the lock, and passed check-compare and render-check.
+        for value in ("measure.sh: start load1=0.10", {"start": "load1=0.10"}):
+            with self.subTest(value=value):
+                def fault(document, value=value):
+                    document["header"]["load_lines"] = value
+                self.assert_fault(fault, "header.load_lines: not a list")
 
     def test_a_load_line_short(self):
         def fault(document):
@@ -867,6 +979,8 @@ def full_day_document():
         for variant in system["variants"].values():
             for entry in variant["classes"].values():
                 entry["write"]["records_per_second_median"] = DAY_MESSAGES / 2.0
+                entry["write"]["repetitions"] = FULL_DAY_WRITE_RUNS
+                entry["write"]["seconds"] = [2.0]
                 entry["stored"]["ratio_stored_over_source"] = 10000 / DAY_BYTES
                 entry["stored"]["denominator"] = "the day's source bytes"
                 for field in ("records",):
@@ -878,7 +992,7 @@ def full_day_document():
                 full_day_warm(entry)
     source = valid_document("Linux")
     document["variant_selection"] = {
-        "rule": variant_rule.RULE, "source": f"Linux-{SLICE}-{COMMIT[:12]}.json",
+        "rule": variant_rule.RULE_PROTOCOL_1, "source": f"Linux-{SLICE}-{COMMIT[:12]}.json",
         "source_commit": COMMIT, "systems": variant_rule.select(source)}
     return document, source
 
@@ -889,9 +1003,9 @@ class FullDay(Harness):
             json.dumps(source), encoding="utf-8")
         path = self.directory / (name or f"Linux-{DAY}-full-{COMMIT[:12]}.json")
         path.write_text(json.dumps(document), encoding="utf-8")
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
-                               "--capacity", str(self.capacity), str(path)],
-                              check=False, capture_output=True, text=True)
+        pin_protocol_1(self.pins, self.directory)
+        return self.validated([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
+                               "--capacity", str(self.capacity), str(path)])
 
     def assert_full_fault(self, mutate, expected, name=None):
         document, source = full_day_document()
@@ -948,6 +1062,13 @@ class FullDay(Harness):
         def fault(document, source):
             b_of(document, "parquet")["stored"]["ratio_stored_over_source"] = 10000 / BYTES
         self.assert_full_fault(fault, "the ratio is not over")
+
+    def test_a_full_day_written_three_times(self):
+        def fault(document, source):
+            write = b_of(document, "parquet")["write"]
+            write["repetitions"], write["seconds"] = 3, [2.1, 2.0, 1.9]
+        self.assert_full_fault(fault, "parquet.v.B.write: 3 repetitions, and a reported full-day "
+                                      "file writes 1")
 
     def test_a_store_not_read_back_whole(self):
         def fault(document, source):
@@ -1034,6 +1155,63 @@ class FullDay(Harness):
             del document["variant_selection"]
         self.assert_full_fault(fault, "must state how its variants were chosen")
 
+    def test_a_slice_file_measured_iteration_only(self):
+        # Review F-15: the slice file a day's variants come from is itself a reported result.
+        def fault(document, source):
+            source["header"]["measurement"] = "iteration-only"
+        self.assert_full_fault(fault, "variant_selection: the slice file "
+                                      f"Linux-{SLICE}-{COMMIT[:12]}.json: header.measurement: "
+                                      "iteration-only, so this is not a reported result")
+
+    def test_a_slice_file_its_own_validation_refuses(self):
+        def fault(document, source):
+            source["systems"]["parquet"]["variants"]["v"]["classes"]["B"]["settings"][0][
+                "in_force"] = 3
+        self.assert_full_fault(fault, "variant_selection: the slice file "
+                                      f"Linux-{SLICE}-{COMMIT[:12]}.json: parquet.v.B")
+
+    def test_a_variant_source_that_is_a_full_day_is_refused_without_a_traceback(self):
+        # Review RV-9: a day naming itself, or another day, as its slice file is refused once,
+        # not validated again and again until the stack runs out.
+        name = f"Linux-{DAY}-full-{COMMIT[:12]}.json"
+        document, source = full_day_document()
+        document["variant_selection"]["source"] = name
+        result = self.run_full(document, source, name)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("variant_selection: the slice file is not this host's at this commit",
+                      result.stderr)
+
+    def test_a_day_that_also_holds_a_slice_naming_itself_is_refused_without_a_traceback(self):
+        # Review RP-4 (a): an input with both a day and a slice is a day to check_document, so
+        # as a variant source it is refused, not validated again until the stack runs out.
+        name = f"Linux-{DAY}-full-{COMMIT[:12]}.json"
+        document, source = full_day_document()
+        document["input"]["slice"] = SLICE
+        document["variant_selection"]["source"] = name
+        result = self.run_full(document, source, name)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("variant_selection: the slice file is not this host's at this commit",
+                      result.stderr)
+
+    def test_a_slice_named_as_a_full_day_naming_itself_is_refused_without_a_traceback(self):
+        # Review RP-4 (b): a slice-shaped file under a full day's name is a day to
+        # check_document, so it is refused as a variant source, not validated as one.
+        name = f"Linux-{DAY}-full-{COMMIT[:12]}.json"
+        _, source = full_day_document()
+        document = valid_document("Linux")
+        document["variant_selection"] = {"rule": variant_rule.RULE_PROTOCOL_1, "source": name,
+                                         "source_commit": COMMIT,
+                                         "systems": variant_rule.select(source)}
+        for day in (None, DAY):
+            with self.subTest(day=day):
+                if day is not None:
+                    document["input"]["day"] = day
+                result = self.run_full(document, source, name)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
 
 def tickstore_only_document():
     """tick-store alone on the day, on macOS: the full day's rules, every variant it has, warm
@@ -1072,17 +1250,40 @@ def tickstore_only_document():
 
 
 ALONE_NAME = f"macOS-{DAY}-full-tickstore-{COMMIT[:12]}.json"
+LINUX_ALONE_NAME = f"Linux-{DAY}-full-tickstore-{COMMIT[:12]}.json"
+
+
+def linux_tickstore_only_document():
+    """tick-store alone on the day, on Linux (review F-5): tick-store alone as on macOS, with
+    Linux's own proofs, warm by each process's storage reads and peak memory from the guard."""
+    document = tickstore_only_document()
+    linux, _ = full_day_document()
+    document["header"] = linux["header"]
+    document["header"]["questdb_runtime"] = "not-run"
+    document["header"]["load_lines"] = LOAD_LINUX
+    document["header"]["sibling_busy_percent"] = {**sibling_block(), "cases": {"tickstore": 0.2}}
+    document["method"]["swap"] = linux["method"]["swap"]
+    document["heap"] = {"setting": "not-run", "full_day_check": "not-run",
+                        "statement": "QuestDB did not run: tick-store ran alone."}
+    system = document["systems"]["tickstore"]
+    ran = linux["systems"]["tickstore"]
+    for field in ("pinning", "mem_available_bytes", "peak_memory"):
+        system[field] = ran[field]
+    for name in variant_rule.TICKSTORE_VARIANTS:
+        system["variants"][name]["queries"] = copy.deepcopy(ran["variants"]["v"]["queries"])
+    return document
 
 
 class TickstoreOnly(Harness):
-    """The macOS full day of tick-store alone: never a subset passing for the four-system day."""
+    """A full day of tick-store alone, on either host: never a subset passing for the
+    four-system day."""
 
     def run_alone(self, document, name=ALONE_NAME):
         path = self.directory / name
         path.write_text(json.dumps(document), encoding="utf-8")
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
-                               "--capacity", str(self.capacity), str(path)],
-                              check=False, capture_output=True, text=True)
+        pin_protocol_1(self.pins, self.directory)
+        return self.validated([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
+                               "--capacity", str(self.capacity), str(path)])
 
     def assert_alone_fault(self, mutate, expected, name=ALONE_NAME):
         document = tickstore_only_document()
@@ -1095,18 +1296,32 @@ class TickstoreOnly(Harness):
         result = self.run_alone(tickstore_only_document())
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_tickstore_only_day_on_linux(self):
+    def test_a_tickstore_only_day_on_linux_passes(self):
+        # Review F-5: tick-store's Linux figures at a later commit, without the other three.
+        result = self.run_alone(linux_tickstore_only_document(), LINUX_ALONE_NAME)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_linux_tickstore_only_day_warm_by_residency(self):
+        document = linux_tickstore_only_document()
+        for variant in document["systems"]["tickstore"]["variants"].values():
+            for entry in variant["queries"].values():
+                entry["warm"]["proof"] = {"pages": 8, "resident_before": 8, "resident_after": 8}
+        result = self.run_alone(document, LINUX_ALONE_NAME)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("bytes across the timed repetitions", result.stderr)
+
+    def test_a_linux_tickstore_only_day_without_the_guards_memory(self):
+        document = linux_tickstore_only_document()
+        document["systems"]["tickstore"]["peak_memory"] = \
+            tickstore_only_document()["systems"]["tickstore"]["peak_memory"]
+        result = self.run_alone(document, LINUX_ALONE_NAME)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("tickstore.peak_memory: no vmhwm_bytes_largest", result.stderr)
+
+    def test_a_macos_tickstore_only_day_without_time_memory(self):
         def fault(document):
-            linux = valid_document("Linux")["header"]
-            linux["questdb_runtime"] = "not-run"
-            linux["load_lines"] = LOAD_LINUX
-            linux["sibling_busy_percent"] = {**sibling_block(), "cases": {"tickstore": 0.2}}
-            document["header"] = linux
-            document["systems"]["tickstore"]["pinning"] = {"status": "verified", "cpus": [4, 6]}
-            document["systems"]["tickstore"]["mem_available_bytes"] = {"lowest": 1, "highest": 2,
-                                                                       "samples": 2}
-        self.assert_alone_fault(fault, "Linux runs the four-system day",
-                                f"Linux-{DAY}-full-tickstore-{COMMIT[:12]}.json")
+            del document["systems"]["tickstore"]["peak_memory"]["peak_memory_footprint_bytes"]
+        self.assert_alone_fault(fault, "no peak_memory_footprint_bytes from")
 
     def test_another_system_beside_it(self):
         def fault(document):
@@ -1253,6 +1468,655 @@ class VariantRule(unittest.TestCase):
         # Every variant ties on the other nine measures, so each of them wins those.
         self.assertEqual(sorted(chosen["selected"]), ["b", "c", "h"])
         self.assertEqual(chosen["won"]["b"][0], "Q1 warm")
+
+
+# Protocol 2: the documents written since the final review's comparison protocol. The committed
+# files carry no protocol and count as 1, held to the rules they were measured by; everything
+# below applies to protocol 2 alone.
+
+SLOWEST = "slowest of {}"
+
+
+def nearest_rank(count):
+    return max(1, -(-99 * count // 100))
+
+
+def latency_block(seconds):
+    """A latency block as compare/run_system.py writes it, worked out here independently."""
+    ordered = sorted(seconds)
+    count = len(ordered)
+    rank = nearest_rank(count)
+    middle = count // 2
+    median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+    tail = ordered[rank - 1] * 1e6
+    return {"n": count, "median_us": median * 1e6, "p99_us": tail, "tail_us": tail,
+            "tail_rank": rank, "tail_is_slowest": rank == count,
+            "tail": (SLOWEST.format(count) if rank == count
+                     else f"99th percentile, nearest rank: run {rank} of {count}"),
+            "mean_us": sum(ordered) / count * 1e6, "min_us": ordered[0] * 1e6,
+            "max_us": ordered[-1] * 1e6, "seconds_by_repetition": list(seconds)}
+
+
+WARM_SECONDS = [10e-6, 9e-6, 12e-6] * 10
+COLD_SECONDS = [90e-6, 110e-6] + [100e-6] * 5
+OPEN_INSIDE = {"parquet": True, "arcticdb": False, "questdb": False, "tickstore": True}
+TICKSTORE_OPEN_SECONDS = [30e-6, 40e-6] + [35e-6] * 5
+ENGINE_WARM_SECONDS = [9e-6, 8e-6, 11e-6] * 10
+# Each no longer than its repetition's query, the cold figure less the open (review RF-7).
+ENGINE_COLD_SECONDS = [50e-6, 65e-6] + [60e-6] * 5
+
+
+WRITE_COUNTER = {
+    "Linux": "block device stat, sectors read, machine-wide",
+    "macOS": ("bytes the device read for the processes that did the write: proc_pid_rusage's "
+              "ri_diskio_bytesread of the worker, of each server process, and of each child the "
+              "worker ran, read before it was reaped")}
+
+
+def second_sibling_block():
+    return {"core": 6, "sibling": 7, "topology": "thread_siblings_list", "method": "jiffies",
+            "cases": {"parquet": 0.4, "arcticdb": 0.2, "questdb": 1.5, "tickstore": 0.1}}
+
+
+def protocol_2(document):
+    """The same document as protocol 2 writes it: every new field present and true."""
+    document["header"]["protocol"] = 2
+    document["header"]["second_sibling_busy_percent"] = (
+        second_sibling_block() if document["header"]["host"] == "Linux" else "not-available")
+    document["header"]["turbo_readings"] = (
+        {"before_first_system": "enabled", "after_last_system": "enabled"}
+        if document["header"]["host"] == "Linux" else "not-available")
+    if "variant_selection" in document and \
+            document["variant_selection"].get("rule") == variant_rule.RULE_PROTOCOL_1:
+        document["variant_selection"]["rule"] = variant_rule.RULE
+    for name, system in document["systems"].items():
+        for variant in system["variants"].values():
+            for entry in variant["queries"].values():
+                warm_extra = {key: value for key, value in entry["warm"].items()
+                              if key in ("proof", "swap_timed")}
+                if "pages" in warm_extra["proof"]:
+                    warm_extra["proof"]["warm_up_runs"] = 1
+                    warm_extra["warm_up_seconds"] = [50e-6]
+                if "accepted" in warm_extra["proof"]:
+                    warm_extra["proof"]["accepted"]["warm_up_seconds"] = [50e-6]
+                cold_extra = {key: value for key, value in entry["cold"].items()
+                              if key in ("proofs", "swap_timed", "run_again_refilled_pages")}
+                entry["warm"] = {**latency_block(WARM_SECONDS), **warm_extra}
+                entry["cold"] = {**latency_block(COLD_SECONDS), **cold_extra}
+                for proof in entry["cold"]["proofs"]:
+                    proof.update({"open_inside_clock": OPEN_INSIDE[name],
+                                  "resident_bytes_before_clock": 0 if OPEN_INSIDE[name] else 8192,
+                                  "resident_bytes_before_open": 0,
+                                  "resident_bytes_before_query": 8192})
+                if name == "tickstore":
+                    entry["warm"]["engine"] = latency_block(ENGINE_WARM_SECONDS)
+                    entry["cold"]["engine"] = latency_block(ENGINE_COLD_SECONDS)
+                    entry["cold"]["parts"] = {
+                        "open_seconds_by_repetition": list(TICKSTORE_OPEN_SECONDS),
+                        "query_seconds_by_repetition": [
+                            round(total - opened, 12) for total, opened in
+                            zip(COLD_SECONDS, TICKSTORE_OPEN_SECONDS, strict=True)]}
+            variant["warm_worker_open"] = {"seconds": 0.01}
+            variant["python_floor"] = {**latency_block([1e-6, 2e-6, 3e-6]), "what": "floor"}
+            for entry in variant["classes"].values():
+                write = entry["write"]
+                day = "day" in document["input"]
+                write["repetitions"] = FULL_DAY_WRITE_RUNS if day else WRITE_RUNS
+                write["seconds"] = [2.0] if day else [2.1, 2.0, 1.9]
+                write["by_repetition"] = [
+                    {"seconds": total, "engine_seconds": engine, "python_seconds": 0.1,
+                     "engine_only_seconds": round(total - 0.1, 9), "input_pages": 100,
+                     "input_resident_pages_at_start": 100, "device_bytes_read": 0,
+                     "device_counter": WRITE_COUNTER[document["header"]["host"]],
+                     **({"device_read_by_process": {"worker": 0, "waited children": 0}}
+                        if document["header"]["host"] == "macOS" else {})}
+                    for total, engine in zip(write["seconds"], (1.9,) if day else (2.0, 1.9, 1.8),
+                                             strict=True)]
+                write["engine_only_seconds_median"] = 1.9
+                write["times"] = {"seconds": "the whole write", "engine_only_seconds": "less "
+                                  "reading and preparing the input"}
+    return document
+
+
+class Protocol2(Harness):
+    def assert_fault_2(self, mutate, expected, host="macOS"):
+        document = protocol_2(copy.deepcopy(valid_document(host)))
+        mutate(document)
+        result = self.run_on(document, host)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(expected, result.stderr)
+
+    def test_the_valid_protocol_2_files_pass(self):
+        for host in ("macOS", "Linux"):
+            result = self.run_on(protocol_2(valid_document(host)), host)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_unknown_protocol(self):
+        def fault(document):
+            document["header"]["protocol"] = 3
+        self.assert_fault_2(fault, "header.protocol: 3")
+
+    # F-4: the tail figure is named for what it is.
+
+    def test_the_slowest_of_n_not_called_the_slowest(self):
+        def fault(document):
+            q1_of(document)["cold"]["tail_is_slowest"] = False
+        self.assert_fault_2(fault, "Q1.cold: tail_is_slowest is False, and rank 7 of 7 is the "
+                                   "slowest run")
+
+    def test_the_slowest_of_n_called_a_99th_percentile(self):
+        def fault(document):
+            q1_of(document)["warm"]["tail"] = "99th percentile"
+        self.assert_fault_2(fault, "Q1.warm: the tail figure is called '99th percentile', "
+                                   "not 'slowest of 30'")
+
+    def test_a_tail_figure_with_no_rank(self):
+        def fault(document):
+            del q1_of(document, "tickstore")["warm"]["engine"]["tail_rank"]
+        self.assert_fault_2(fault, "Q1.warm.engine: the tail figure's rank is None")
+
+    def test_a_tail_figure_that_is_not_the_one_p99_holds(self):
+        def fault(document):
+            q1_of(document)["warm"]["tail_us"] = 11.0
+        self.assert_fault_2(fault, "Q1.warm: tail_us 11.0 is not the figure p99_us holds")
+
+    def test_a_floor_with_no_tail_figure(self):
+        def fault(document):
+            del document["systems"]["arcticdb"]["variants"]["v"]["python_floor"]["tail"]
+        self.assert_fault_2(fault, "arcticdb.v.python_floor: the tail figure is called None")
+
+    # F-14: the repetitions themselves, and every summary recomputed from them.
+
+    def test_a_latency_block_with_no_repetitions(self):
+        def fault(document):
+            del q1_of(document, "questdb")["cold"]["seconds_by_repetition"]
+        self.assert_fault_2(fault, "questdb.v.queries.Q1.cold: no seconds for each of its 7 "
+                                   "repetitions")
+
+    def test_a_median_that_does_not_follow_from_the_repetitions(self):
+        def fault(document):
+            seconds = q1_of(document)["warm"]["seconds_by_repetition"]
+            seconds[:] = [11e-6 if value == 10e-6 else value for value in seconds]
+        self.assert_fault_2(fault, "Q1.warm: median_us 10.0 is not the median of its "
+                                   "repetitions, 11.0")
+
+    def test_a_tail_that_does_not_follow_from_the_repetitions(self):
+        def fault(document):
+            q1_of(document, "tickstore")["cold"]["engine"]["seconds_by_repetition"][1] = 64e-6
+        self.assert_fault_2(fault, "Q1.cold.engine: tail_us 65.0 is not the slowest of 7 of "
+                                   "its repetitions, 64.0")
+
+    def test_a_write_median_that_does_not_follow_from_the_repetitions(self):
+        def fault(document):
+            b_of(document, "parquet")["write"]["seconds"][0] = 1.0
+            b_of(document, "parquet")["write"]["by_repetition"][0]["seconds"] = 1.0
+        self.assert_fault_2(fault, "parquet.v.B.write: seconds_median 2.0 is not the median "
+                                   "of its repetitions, 1.9")
+
+    def test_a_write_engine_median_that_does_not_follow(self):
+        def fault(document):
+            b_of(document, "arcticdb")["write"]["by_repetition"][1]["engine_seconds"] = 1.95
+        self.assert_fault_2(fault, "arcticdb.v.B.write: engine_seconds 1.9 is not the median "
+                                   "of its repetitions, 1.95")
+
+    def test_a_write_with_no_repetition_kept(self):
+        def fault(document):
+            b_of(document, "tickstore")["write"]["by_repetition"].pop()
+        self.assert_fault_2(fault, "tickstore.v.B.write: by_repetition holds 2 repetitions, "
+                                   "and the write ran 3")
+
+    def test_a_protocol_2_file_of_5_warm_and_3_cold_repetitions(self):
+        # Review RF-6: its tail honestly says "slowest of 5", and it is still not the protocol.
+        def fault(document):
+            query = q1_of(document, "questdb")
+            query["warm"].update(latency_block(WARM_SECONDS[:5]))
+            query["cold"].update(latency_block(COLD_SECONDS[:3]))
+            query["cold"]["proofs"] = query["cold"]["proofs"][:3]
+            query["cold"]["swap_timed"]["pages_in_by_repetition"] = [0, 0, 2]
+        self.assert_fault_2(fault, "questdb.v.queries.Q1.warm: 5 repetitions, and a reported "
+                                   "file runs 30")
+        self.assert_fault_2(fault, "questdb.v.queries.Q1.cold: 3 repetitions, and a reported "
+                                   "file runs 7")
+
+    # E-3: the second pinned CPU's sibling, held to the first one's rule.
+
+    def test_a_linux_file_with_no_reading_of_the_second_sibling(self):
+        def fault(document):
+            del document["header"]["second_sibling_busy_percent"]
+        self.assert_fault_2(fault, "header.second_sibling_busy_percent: Linux must measure it, "
+                                   "case by case", "Linux")
+
+    def test_a_busy_second_sibling(self):
+        def fault(document):
+            document["header"]["second_sibling_busy_percent"]["cases"]["questdb"] = 6.0
+        self.assert_fault_2(fault, "header.second_sibling_busy_percent: questdb reads 6.0%, "
+                                   "over the 5.0% limit", "Linux")
+
+    def test_a_system_with_no_reading_of_the_second_sibling(self):
+        def fault(document):
+            del document["header"]["second_sibling_busy_percent"]["cases"]["tickstore"]
+        self.assert_fault_2(fault, "header.second_sibling_busy_percent: no reading for "
+                                   "tickstore", "Linux")
+
+    def test_the_first_cpus_sibling_passed_off_as_the_seconds(self):
+        def fault(document):
+            document["header"]["second_sibling_busy_percent"].update(core=4, sibling=5)
+        self.assert_fault_2(fault, "header.second_sibling_busy_percent: core 4 is not the "
+                                   "pinned core 6", "Linux")
+
+    def test_a_macos_file_claiming_a_second_sibling(self):
+        def fault(document):
+            document["header"]["second_sibling_busy_percent"] = second_sibling_block()
+        self.assert_fault_2(fault, "header.second_sibling_busy_percent: macOS has no pinned "
+                                   "core to measure")
+
+    # F-2, recording only: both times, the input's residency at the start, the device's reads.
+
+    def test_a_write_with_no_engine_only_time(self):
+        def fault(document):
+            del b_of(document, "questdb")["write"]["by_repetition"][2]["engine_only_seconds"]
+        self.assert_fault_2(fault, "questdb.v.B.write: repetition 3 has no engine-only seconds "
+                                   "within its total")
+
+    def test_an_engine_only_time_longer_than_the_total(self):
+        def fault(document):
+            b_of(document, "parquet")["write"]["by_repetition"][0]["engine_only_seconds"] = 2.2
+        self.assert_fault_2(fault, "parquet.v.B.write: repetition 1 has no engine-only seconds "
+                                   "within its total")
+
+    def test_an_engine_only_time_that_is_not_the_total_less_python(self):
+        # Review RF-2: within the total, and its median right, but not the repetition's own.
+        def fault(document):
+            write = b_of(document, "parquet")["write"]
+            for item in write["by_repetition"]:
+                item["engine_only_seconds"] = 0.5
+            write["engine_only_seconds_median"] = 0.5
+        self.assert_fault_2(fault, "parquet.v.B.write: repetition 1's engine-only seconds 0.5 are "
+                                   "not its seconds less its python_seconds, 2.0")
+
+    def test_an_engine_only_median_that_does_not_follow(self):
+        def fault(document):
+            b_of(document, "arcticdb")["write"]["engine_only_seconds_median"] = 1.8
+        self.assert_fault_2(fault, "arcticdb.v.B.write: engine_only_seconds_median 1.8 is not "
+                                   "the median of its repetitions, 1.9")
+
+    def test_a_write_not_saying_how_much_input_was_resident(self):
+        def fault(document):
+            del b_of(document, "questdb")["write"]["by_repetition"][0][
+                "input_resident_pages_at_start"]
+        self.assert_fault_2(fault, "questdb.v.B.write: repetition 1 does not say how much of "
+                                   "its input was resident when its clock started")
+
+    def test_a_write_with_no_device_reads(self):
+        # Review RP-8: on Linux, where no later rule reads the missing count, so that without
+        # this rule the write passes rather than crashing the validator.
+        def fault(document):
+            del b_of(document, "arcticdb")["write"]["by_repetition"][1]["device_bytes_read"]
+        self.assert_fault_2(fault, "arcticdb.v.B.write: repetition 2 records no device bytes "
+                                   "read while it ran", host="Linux")
+
+    def test_a_macos_write_counting_disk0s_reads_and_writes(self):
+        # Review RF-5: iostat's disk0 total holds the write's own output, so it is no count of
+        # the reads; macOS counts the reads of the processes that did the write.
+        def fault(document):
+            b_of(document, "questdb")["write"]["by_repetition"][0]["device_counter"] = (
+                "iostat's total for disk0, MiB read and written, machine-wide")
+        self.assert_fault_2(fault, "questdb.v.B.write: repetition 1 counts its device reads by "
+                                   "\"iostat's total for disk0, MiB read and written, "
+                                   "machine-wide\", and a macOS write counts the reads of the "
+                                   "processes that did it, by ri_diskio_bytesread")
+
+    def test_a_macos_write_counter_that_only_mentions_the_counter(self):
+        # Review RV-7: the counter is the one statement, not any text that names it.
+        def fault(document):
+            b_of(document, "questdb")["write"]["by_repetition"][0]["device_counter"] = (
+                "iostat disk0 total; ri_diskio_bytesread unavailable")
+        self.assert_fault_2(fault, "questdb.v.B.write: repetition 1 counts its device reads by "
+                                   "'iostat disk0 total; ri_diskio_bytesread unavailable'")
+
+    def test_a_macos_write_whose_reads_by_process_are_not_its_reads(self):
+        # Review RV-7: the reads of each process that did the write, the worker among them, add
+        # up to the write's device reads.
+        for by_process in (None, {"questdb": 0}, {"worker": 4096}, {"worker": -1, "x": 1},
+                           "worker"):
+            def fault(document, by_process=by_process):
+                item = b_of(document, "questdb")["write"]["by_repetition"][0]
+                if by_process is None:
+                    del item["device_read_by_process"]
+                else:
+                    item["device_read_by_process"] = by_process
+            with self.subTest(by_process=by_process):
+                self.assert_fault_2(fault, "questdb.v.B.write: repetition 1's device reads by "
+                                           "process do not hold the worker and add up to its "
+                                           "0 bytes")
+
+    def test_a_write_not_saying_what_its_times_hold(self):
+        def fault(document):
+            del b_of(document, "parquet")["write"]["times"]["engine_only_seconds"]
+        self.assert_fault_2(fault, "parquet.v.B.write: does not say what its total and "
+                                   "engine-only seconds hold")
+
+    def test_a_tickstore_write_from_a_source_not_resident(self):
+        def fault(document):
+            b_of(document, "tickstore")["write"]["by_repetition"][1][
+                "input_resident_pages_at_start"] = 60
+        self.assert_fault_2(fault, "tickstore.v.B.write: repetition 2 started its clock with 60 "
+                                   "of its source's 100 pages resident")
+
+    def test_a_slice_write_from_an_export_not_resident(self):
+        # Review F-10: on the slice every system's export is read through before its write.
+        def fault(document):
+            b_of(document, "parquet")["write"]["by_repetition"][1][
+                "input_resident_pages_at_start"] = 60
+        self.assert_fault_2(fault, "parquet.v.B.write: repetition 2 started its clock with 60 "
+                                   "of its input's 100 pages resident")
+
+    # F-1: the cold clock's start, and what was resident when it started.
+
+    def test_a_cold_proof_with_no_residency_before_its_clock(self):
+        def fault(document):
+            del q1_of(document, "arcticdb")["cold"]["proofs"][1]["resident_bytes_before_clock"]
+        self.assert_fault_2(fault, "arcticdb.v.queries.Q1.cold[1]: no store bytes resident "
+                                   "before the clock")
+
+    def test_pages_resident_before_a_clock_that_holds_the_whole_open(self):
+        def fault(document):
+            q1_of(document, "parquet")["cold"]["proofs"][0]["resident_bytes_before_clock"] = 4096
+        self.assert_fault_2(fault, "parquet.v.queries.Q1.cold[0]: 4096 bytes of the store "
+                                   "resident before a clock that holds its whole open")
+
+    def test_a_system_claiming_its_open_is_where_it_is_not(self):
+        def fault(document):
+            for proof in q1_of(document, "tickstore")["cold"]["proofs"]:
+                proof["open_inside_clock"] = False
+        self.assert_fault_2(fault, "tickstore.v.queries.Q1.cold[0]: open_inside_clock is False, "
+                                   "and tickstore's whole open is inside its cold clock")
+
+    def test_a_tickstore_cold_figure_without_its_open(self):
+        def fault(document):
+            cold = q1_of(document, "tickstore")["cold"]
+            cold["seconds_by_repetition"][0] = cold["parts"]["query_seconds_by_repetition"][0]
+        self.assert_fault_2(fault, "tickstore.v.queries.Q1.cold: repetition 1 is not its open "
+                                   "and its query")
+
+    def test_a_tickstore_cold_block_without_its_parts(self):
+        def fault(document):
+            del q1_of(document, "tickstore")["cold"]["parts"]
+        self.assert_fault_2(fault, "tickstore.v.queries.Q1.cold: its open and its query are not "
+                                   "kept for each repetition")
+
+    def test_a_variant_with_no_open_time_for_its_warm_worker(self):
+        def fault(document):
+            del document["systems"]["questdb"]["variants"]["v"]["warm_worker_open"]
+        self.assert_fault_2(fault, "questdb.v.warm_worker_open: the warm worker's open is not "
+                                   "timed")
+
+    # Review RF-7: tick-store's engine time, repetition by repetition, within what holds it.
+
+    def test_a_cold_engine_time_longer_than_its_query(self):
+        # The cold figure holds the open too, so the median rule alone let this pass.
+        def fault(document):
+            q1_of(document, "tickstore")["cold"]["engine"] = latency_block(
+                [80e-6, 100e-6] + [60e-6] * 5)
+        self.assert_fault_2(fault, "tickstore.v.queries.Q1.cold: repetition 1's engine time 80.0 "
+                                   "us is longer than its query's round trip, 60.0 us")
+
+    def test_a_warm_engine_time_longer_than_its_round_trip(self):
+        def fault(document):
+            seconds = list(ENGINE_WARM_SECONDS)
+            seconds[1] = 9.5e-6
+            q1_of(document, "tickstore")["warm"]["engine"] = latency_block(seconds)
+        self.assert_fault_2(fault, "tickstore.v.queries.Q1.warm: repetition 2's engine time 9.5 "
+                                   "us is longer than its round trip, 9.0 us")
+
+    # F-3: the slice's warm path warms up untimed first, as the day's does.
+
+    def test_a_slice_warm_figure_with_no_warm_up(self):
+        def fault(document):
+            # Review RP-9: no untimed seconds either, so only F-3's rule can refuse it.
+            q1_of(document, "questdb")["warm"]["proof"]["warm_up_runs"] = 0
+            q1_of(document, "questdb")["warm"]["warm_up_seconds"] = []
+        self.assert_fault_2(fault, "questdb.v.queries.Q1.warm: no untimed run before the "
+                                   "repetitions")
+
+    def test_untimed_runs_stated_with_other_seconds_beside_them(self):
+        # Review RF-10: the stated count is borne out by the untimed runs' own seconds.
+        for seconds in (None, [], [50e-6, 60e-6], [0.0], ["x"]):
+            with self.subTest(seconds=seconds):
+                def fault(document, seconds=seconds):
+                    warm = q1_of(document, "questdb")["warm"]
+                    if seconds is None:
+                        del warm["warm_up_seconds"]
+                    else:
+                        warm["warm_up_seconds"] = seconds
+                self.assert_fault_2(fault, "questdb.v.queries.Q1.warm: 1 untimed runs stated, "
+                                           f"and their seconds are {seconds!r}")
+
+    def test_protocol_1_files_keep_the_rules_they_were_measured_by(self):
+        result = self.run_on(valid_document("Linux"), "Linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # Review RF-1: protocol 1 is the committed files' alone, never a way round protocol 2.
+
+    def test_a_current_harness_document_without_its_protocol(self):
+        def fault(document):
+            document["header"]["commit"] = OTHER_COMMIT
+            del document["header"]["protocol"]
+            del q1_of(document)["warm"]["proof"]["warm_up_runs"]
+        self.assert_fault_2(fault, PROTOCOL_1_UNPINNED)
+
+    def test_a_current_harness_document_stating_a_committed_files_commit(self):
+        # Review RV-6: a header's commit is the document's own word, so it exempts nothing.
+        document = protocol_2(copy.deepcopy(valid_document("Linux")))
+        del document["header"]["protocol"]
+        del q1_of(document)["warm"]["proof"]["warm_up_runs"]
+        document["header"]["commit"] = COMMIT
+        path = self.directory / f"Linux-{SLICE}-{COMMIT[:12]}.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--pins", str(self.pins),
+                                 "--capacity", str(self.capacity), str(path)],
+                                check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(PROTOCOL_1_UNPINNED, result.stderr)
+
+    def test_a_committed_protocol_1_file_with_a_byte_changed(self):
+        # Review RV-6: the committed files are pinned by their bytes. The same document written
+        # again, its content unchanged and its bytes not, is no longer one of them. The freeze's
+        # files replaced the committed protocol 1 slices, and the day kept in replaced/ is not
+        # checked away from its slice, so a fixture pinned as written stands for one.
+        committed = self.directory / f"macOS-{SLICE}-{COMMIT[:12]}.json"
+        committed.write_text(json.dumps(valid_document("macOS")), encoding="utf-8")
+        pin_protocol_1(self.pins, self.directory)
+        document = json.loads(committed.read_text(encoding="utf-8"))
+        copied = self.directory / "again" / committed.name
+        copied.parent.mkdir()
+        copied.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        for path, code in ((committed, 0), (copied, 1)):
+            with self.subTest(path=path.parent.name):
+                result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--pins",
+                                         str(self.pins), "--capacity", str(self.capacity),
+                                         str(path)],
+                                        check=False, capture_output=True, text=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+        self.assertIn(PROTOCOL_1_UNPINNED, result.stderr)
+
+    def test_a_protocol_1_pin_holds_only_under_its_own_name(self):
+        # The same bytes under another name are no pinned file: a pin is a name and the SHA-256
+        # of its bytes together, never the bytes alone.
+        committed = self.directory / f"macOS-{SLICE}-{COMMIT[:12]}.json"
+        committed.write_text(json.dumps(valid_document("macOS")), encoding="utf-8")
+        pin_protocol_1(self.pins, self.directory)
+        renamed = self.directory / "again" / f"macOS-{SLICE}-{OTHER_COMMIT[:12]}.json"
+        renamed.parent.mkdir()
+        renamed.write_bytes(committed.read_bytes())
+        for path, code in ((committed, 0), (renamed, 1)):
+            with self.subTest(path=path.name):
+                result = self.validated([sys.executable, "-I", str(SCRIPT), "--pins",
+                                         str(self.pins), "--capacity", str(self.capacity),
+                                         str(path)])
+                self.assertEqual(result.returncode, code, result.stderr)
+        self.assertIn(PROTOCOL_1_UNPINNED, result.stderr)
+
+    def test_the_pins_file_pins_no_protocol_1_file(self):
+        # The freeze replaced every committed protocol 1 file, so every file that states no
+        # protocol is refused here (docs/TASKS.md).
+        pins = json.loads((REPO_ROOT / "scripts" / "data_pins.json").read_text(encoding="utf-8"))
+        self.assertNotIn("protocol_1_comparison_files", pins)
+        kept = REPO_ROOT / "results" / "compare" / "replaced" / \
+            "Linux-12302019-full-67ae574f5666.json"
+        result = self.validated([sys.executable, "-I", str(SCRIPT), "--capacity",
+                                 str(self.capacity), str(kept)])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(PROTOCOL_1_UNPINNED, result.stderr)
+
+    def test_a_document_declaring_protocol_1(self):
+        for commit in (COMMIT, OTHER_COMMIT):
+            def fault(document, commit=commit):
+                document["header"]["commit"] = commit
+                document["header"]["protocol"] = 1
+            with self.subTest(commit=commit):
+                self.assert_fault_2(fault, "header.protocol: 1, and a file states protocol 2")
+
+    def test_a_protocol_that_is_not_the_integer_2(self):
+        for stated in (True, 2.0, "2", None):
+            def fault(document, stated=stated):
+                document["header"]["protocol"] = stated
+            with self.subTest(stated=stated):
+                self.assert_fault_2(fault, f"header.protocol: {stated!r}, and a file states "
+                                           "protocol 2")
+
+    # cpufreq boost read before the first system and after the last (review E-10's leftover).
+
+    def test_a_linux_turbo_read_only_after_the_run(self):
+        def fault(document):
+            del document["header"]["turbo_readings"]
+        self.assert_fault_2(fault, "header.turbo_readings: cpufreq boost was not read before "
+                                   "the first system and after the last", "Linux")
+
+    def test_a_linux_turbo_not_read_before_the_first_system(self):
+        for reading in (None, "unavailable: no cpufreq boost switch, as on a virtual machine"):
+            def fault(document, reading=reading):
+                readings = document["header"]["turbo_readings"]
+                if reading is None:
+                    del readings["before_first_system"]
+                else:
+                    readings["before_first_system"] = reading
+            with self.subTest(reading=reading):
+                self.assert_fault_2(fault, f"header.turbo_readings: before_first_system is "
+                                           f"{reading!r}, not a reading of cpufreq boost",
+                                    "Linux")
+
+    def test_a_linux_turbo_that_changed_across_the_run(self):
+        def fault(document):
+            document["header"]["turbo_readings"]["before_first_system"] = "disabled"
+        self.assert_fault_2(fault, "header.turbo_readings: cpufreq boost read 'disabled' before "
+                                   "the first system and 'enabled' after the last", "Linux")
+
+    def test_a_linux_turbo_stated_against_its_readings(self):
+        def fault(document):
+            document["header"]["turbo_readings"] = {"before_first_system": "disabled",
+                                                    "after_last_system": "disabled"}
+        self.assert_fault_2(fault, "header.turbo: states 'enabled', and both readings are "
+                                   "'disabled'", "Linux")
+
+    def test_a_macos_document_claiming_turbo_readings(self):
+        def fault(document):
+            document["header"]["turbo_readings"] = {"before_first_system": "enabled",
+                                                    "after_last_system": "enabled"}
+        self.assert_fault_2(fault, "header.turbo_readings: macOS has no boost switch to read")
+
+    def test_a_protocol_2_document_from_any_commit_passes(self):
+        document = protocol_2(valid_document("Linux"))
+        document["header"]["commit"] = OTHER_COMMIT
+        result = self.run_on(document, "Linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class Protocol2FullDay(Harness):
+    run_full = FullDay.run_full
+
+    def test_the_valid_protocol_2_full_day_passes(self):
+        document, source = full_day_document()
+        result = self.run_full(protocol_2(document), protocol_2(source))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_day_write_may_start_with_its_export_partly_resident(self):
+        # The full day's write protocol is unchanged (review F-2): the others' export is taken
+        # as the cache holds it, and only recorded.
+        document, source = full_day_document()
+        protocol_2(document)
+        for system in ("parquet", "arcticdb", "questdb"):
+            for variant in document["systems"][system]["variants"].values():
+                for entry in variant["classes"].values():
+                    entry["write"]["by_repetition"][0]["input_resident_pages_at_start"] = 60
+        result = self.run_full(document, protocol_2(source))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_tickstore_day_write_from_a_source_not_resident(self):
+        # tick-store's source is whole on a day too, unlike the others' export (review RF-9).
+        document, source = full_day_document()
+        protocol_2(document)
+        b_of(document, "tickstore")["write"]["by_repetition"][0][
+            "input_resident_pages_at_start"] = 60
+        result = self.run_full(document, protocol_2(source))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("tickstore.v.B.write: repetition 1 started its clock with 60 of its "
+                      "source's 100 pages resident", result.stderr)
+
+    def test_the_rule_as_protocol_1_stated_it(self):
+        document, source = full_day_document()
+        protocol_2(document)
+        document["variant_selection"]["rule"] = variant_rule.RULE_PROTOCOL_1
+        result = self.run_full(document, protocol_2(source))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("variant_selection: the rule is not compare/variant_rule.py's",
+                      result.stderr)
+
+    def test_a_protocol_2_day_ranked_from_a_protocol_1_slice(self):
+        # Review RP-5: the variant source is a slice of the day's own protocol. A protocol 1
+        # slice, pinned as the committed ones are, passes on its own but is not the source of
+        # a protocol 2 day.
+        document, source = full_day_document()
+        protocol_2(document)
+        result = self.run_full(document, source)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("variant_selection: the slice file states protocol 1, and this day "
+                      "protocol 2", result.stderr)
+
+    def test_a_day_warm_up_stated_with_other_seconds_beside_it(self):
+        # Review RV-8: a day's per-process warm proof holds its untimed runs to their seconds,
+        # as the slice's residency proof does (RF-10).
+        for seconds in (None, [], [50e-6, 60e-6], [0.0], ["x"]):
+            with self.subTest(seconds=seconds):
+                document, source = full_day_document()
+                protocol_2(document)
+                accepted = q1_of(document, "questdb")["warm"]["proof"]["accepted"]
+                if seconds is None:
+                    del accepted["warm_up_seconds"]
+                else:
+                    accepted["warm_up_seconds"] = seconds
+                result = self.run_full(document, protocol_2(source))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("questdb.v.queries.Q1.warm: 1 untimed runs stated, and their "
+                              f"seconds are {seconds!r}", result.stderr)
+
+    def test_a_tickstore_alone_day_passes(self):
+        # Review RV-4: a protocol 2 day of tick-store alone, the only kind the harness writes
+        # now, passes on each host, from a commit that must state its protocol (RF-1).
+        alone = TickstoreOnly.run_alone
+        for host, make in (("macOS", tickstore_only_document),
+                           ("Linux", linux_tickstore_only_document)):
+            with self.subTest(host=host):
+                document = protocol_2(make())
+                document["header"]["commit"] = OTHER_COMMIT
+                if host == "Linux":
+                    # The second sibling is read for the one system that ran, as the first is.
+                    document["header"]["second_sibling_busy_percent"]["cases"] = {
+                        "tickstore": 0.1}
+                result = alone(self, document, f"{host}-{DAY}-full-tickstore-"
+                                               f"{OTHER_COMMIT[:12]}.json")
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

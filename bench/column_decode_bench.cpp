@@ -654,6 +654,7 @@ struct ReportInputs {
     json.field("sanitizers", build.sanitizers);
     json.field("commit", build.commit);
     json.field("tree_dirty", build.tree_dirty);
+    json.field("commit_source", build.commit_source);
     // The decode kernel set this process dispatched to, after any TICK_STORE_SIMD cap.
     json.field("isa", std::format("{}, {} kernels", build.isa,
                                   codec::simd::to_string(codec::simd::active_kernels().level)));
@@ -720,6 +721,16 @@ struct ReportInputs {
         json.begin_object();
         json.field("percentile", point.percentile);
         json.field("value_ns", point.value_ns);
+        json.end_object();
+    }
+    json.end_array();
+    // The percentiles the batch count cannot support, each with why (review A-3).
+    json.key("omitted_percentiles");
+    json.begin_array();
+    for (const bs::OmittedPercentile& point : in.latency.omitted) {
+        json.begin_object();
+        json.field("percentile", point.percentile);
+        json.field("reason", point.reason);
         json.end_object();
     }
     json.end_array();

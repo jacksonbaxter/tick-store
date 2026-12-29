@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,10 @@
 
 namespace tick_store::store {
 namespace {
+
+// The most one write is asked for. macOS refuses a request over INT_MAX bytes with EINVAL,
+// where Linux writes part of it; both write this much whole.
+constexpr std::size_t kMaxWriteRequest = std::size_t{1} << 30U;
 
 [[gnu::cold, gnu::noinline]] StoreError io_error(std::string_view call) noexcept {
     return {.kind = StoreErrorKind::io,
@@ -98,6 +103,11 @@ std::string_view to_string(Durability durability) noexcept {
     return "invalid";
 }
 
+std::ptrdiff_t FileOps::pwrite(int fd, const std::byte* data, std::size_t size,
+                               std::int64_t offset) {
+    return ::pwrite(fd, data, size, offset);
+}
+
 FileOps& posix_file_ops() noexcept {
     static PosixFileOps ops;
     return ops;
@@ -144,7 +154,8 @@ std::expected<void, StoreError> sync_directory(FileOps& ops,
 std::expected<void, StoreError> write_all(FileOps& ops, int fd,
                                           std::span<const std::byte> bytes) noexcept {
     while (!bytes.empty()) {
-        const std::ptrdiff_t written = ops.write(fd, bytes.data(), bytes.size());
+        const std::ptrdiff_t written =
+            ops.write(fd, bytes.data(), std::min(bytes.size(), kMaxWriteRequest));
         if (written < 0) {
             if (errno == EINTR) {
                 continue;
@@ -158,6 +169,29 @@ std::expected<void, StoreError> write_all(FileOps& ops, int fd,
             return std::unexpected(io_error("write"));
         }
         bytes = bytes.subspan(static_cast<std::size_t>(written));
+    }
+    return {};
+}
+
+std::expected<void, StoreError> write_all_at(FileOps& ops, int fd,
+                                             std::span<const std::byte> bytes,
+                                             std::int64_t offset) noexcept {
+    while (!bytes.empty()) {
+        const std::ptrdiff_t written =
+            ops.pwrite(fd, bytes.data(), std::min(bytes.size(), kMaxWriteRequest), offset);
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return std::unexpected(io_error("pwrite"));
+        }
+        if (written == 0) {
+            // As in write_all: a device that accepts nothing, not a reason to loop for ever.
+            errno = EIO;
+            return std::unexpected(io_error("pwrite"));
+        }
+        bytes = bytes.subspan(static_cast<std::size_t>(written));
+        offset += written;
     }
     return {};
 }

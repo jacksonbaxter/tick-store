@@ -1,0 +1,12 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -880,7 +880,7 @@
+     if until:
+         raise Refused(f"{show(context.name)}: {spec['pattern']!r} now matches in "
+                       f"{spec['source']}, and its entry still waits {until}: drop until")
+-    if len(found) != 1:
++    if not found:
+         raise Refused(f"{show(context.name)}: {spec['pattern']!r} matches {len(found)} lines "
+                       f"of code in {spec['source']}, not one: the constant moved or changed "
+                       "form, so the figure list must say again where it is")

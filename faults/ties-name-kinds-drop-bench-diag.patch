@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b168744..ec5ebc3 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -224,7 +224,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
+ 
+ # The kinds whose files are named by the commit they were measured at, its first twelve hex
+ # digits before .json; the id in such a name must resolve as the file's own commit does.
+-NAME_CARRIES_COMMIT = ("bench", "compare", "diag", "disturbances", "fuzz", "fuzz-gate")
++NAME_CARRIES_COMMIT = ("compare", "disturbances", "fuzz", "fuzz-gate")
+ NAME_ID = re.compile(r"-([0-9a-f]{7,40})\.json$")
+ 
+ # Where an id in a tracked text file must resolve: code, configuration, test fixtures and fault

@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..477b2d9 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4100,7 +4100,7 @@ def changed_beside_the_record(commit):
+     for script, *options in (("render_results.py", "--check", "--pages-only"),
+                              ("render_writeup.py", "--check")):
+         done = run([sys.executable, "-I", str(REPO_ROOT / "scripts" / script), *options])
+-        if done.returncode != 0:
++        if done.returncode > 1:
+             said = (done.stderr or done.stdout).strip().splitlines()
+             return (f"{script} makes another page than HEAD's from the committed record: "
+                     f"{said[-1] if said else f'exit {done.returncode}'}")

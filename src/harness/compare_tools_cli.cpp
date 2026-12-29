@@ -74,7 +74,7 @@ std::string export_summary_json(const store::ColumnsSummary& summary, const Veri
     json.field("tool", std::string_view{"tick_export"});
     json.field("verdict", std::string_view{report.passed() ? "pass" : "mismatch"});
     json.field("records", summary.records);
-    json.field("source_bytes", report.source_bytes + report.source_tail_bytes);
+    json.field("source_bytes", report.source_bytes);  // records and tail
     json.field("tail_bytes", summary.tail_bytes);
     json.field("source_sha256", to_hex(report.source_sha256));
     json.field("hot_rows", summary.hot_rows);
@@ -113,14 +113,18 @@ std::expected<std::vector<std::filesystem::path>, std::string> regular_files(
         if (!std::filesystem::is_directory(status)) {
             return std::unexpected(std::format("not a file or directory: {}", text));
         }
-        const auto walker = std::filesystem::recursive_directory_iterator{path, error};
+        // Advanced with increment(error), never ++, which throws on a subdirectory it
+        // cannot open.
+        for (auto walker = std::filesystem::recursive_directory_iterator{path, error};
+             !error && walker != std::filesystem::recursive_directory_iterator{};
+             walker.increment(error)) {
+            std::error_code ignored;
+            if (walker->is_regular_file(ignored) && !walker->is_symlink(ignored)) {
+                files.push_back(walker->path());
+            }
+        }
         if (error) {
             return std::unexpected(std::format("cannot walk {}: {}", text, error.message()));
-        }
-        for (const auto& entry : walker) {
-            if (entry.is_regular_file(error) && !entry.is_symlink(error)) {
-                files.push_back(entry.path());
-            }
         }
     }
     return files;
@@ -372,6 +376,13 @@ int run_coldcache_cli(std::span<const std::string_view> arguments, CliOutput& ou
         return run_residency(command, *files, output);
     }
     if (command == "warm") {
+        // Measured first, as evict does, so a file whose pages cannot be seen is refused
+        // before any file is read whole (review RD-5).
+        for (const std::filesystem::path& path : *files) {
+            if (const auto measured = file_residency(path); !measured.has_value()) {
+                return fail(output, measured.error());
+            }
+        }
         for (const std::filesystem::path& path : *files) {
             if (const auto read = read_through(path); !read.has_value()) {
                 return fail(output, read.error());

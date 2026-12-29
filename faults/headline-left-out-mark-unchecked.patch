@@ -1,0 +1,15 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -3245,9 +3245,9 @@
+             machines = set(by_host)
+             where = "any" if "any" in machines else "both" if machines >= set(HOSTS) else \
+                 next(iter(machines))
+-            wanted[(where, name, lead, marks)] = next(iter(by_host.values()))
++            wanted[(where, name, None, None)] = next(iter(by_host.values()))
+         sentence = sentences.get(head)
+-        given = stated_items(sentence[len(head) + 2:], hosts, kind, leads) if sentence else set()
++        given = {(where, name, None, None) for where, name, *_ in stated_items(sentence[len(head) + 2:], hosts, kind, leads)} if sentence else set()
+         for (where, name, lead, marks), key in wanted.items():
+             if (where, name, lead, marks) in given:
+                 continue

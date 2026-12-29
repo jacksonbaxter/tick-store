@@ -1,0 +1,12 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..bd99899 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4279,7 +4279,6 @@ def read_summary(folder):
+ 
+ 
+ def run_check(fault, arguments, label, raw_folder, test_jobs=1):
+-    drop_bytecode()
+     logs = WORK / "check-logs"
+     only = fault.check + (f",{fault.later_step}" if fault.later_step else "")
+     command = [str(TREE / "scripts" / "check.sh"), "--log-dir", str(logs), "--only", only,

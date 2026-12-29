@@ -1,0 +1,14 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b168744..142938c 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -622,8 +622,7 @@ def unresolved(repo, form, answer, what=""):
+     "unjudged" where a shallow clone may merely lack what it names."""
+     if answer.state == commit_ids.RESOLVED:
+         return None
+-    if answer.state in (commit_ids.ABSENT, commit_ids.OUTSIDE) and \
+-            shallow_cuts(repo) is not None:
++    if shallow_cuts(repo) is not None:
+         return "unjudged", (f"not judged: {what}{form[:12]} is not in this checkout's history, "
+                             "as in a shallow clone; fetch it whole")
+     return "refused", f"{what}{form[:12]} {answer.reason}"

@@ -1,0 +1,13 @@
+diff --git a/scripts/commit_ids.py b/scripts/commit_ids.py
+index 7a753de..bae6b64 100644
+--- a/scripts/commit_ids.py
++++ b/scripts/commit_ids.py
+@@ -189,7 +189,7 @@ class Resolver:
+         where = f"its row, {MAP}:{row.line}, names {row.commit[:12]}"
+         history = self.history()
+         if row.commit in history:
+-            if history[row.commit] != row.tree:
++            if False:
+                 return REFUSED, (f"{where}, whose tree is {history[row.commit][:12]}, not the "
+                                  f"row's {row.tree[:12]}")
+             return None

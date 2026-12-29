@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..5e8358d 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -328,7 +328,7 @@ def judged(paths, only=None, part=None, complete=False):
+ 
+ 
+ def join_files(paths, output, only, part=None):
+-    if (only or part) and output.resolve() == prove_checks.OUTPUT.resolve():
++    if only and output.resolve() == prove_checks.OUTPUT.resolve():
+         raise SystemExit("proof_shards: some faults alone are not the proof, so they are not "
+                          f"written to {prove_checks.OUTPUT.name}")
+     document = judged(paths, only, part)

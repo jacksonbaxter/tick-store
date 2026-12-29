@@ -1,0 +1,12 @@
+diff --git a/scripts/diag_summary.py b/scripts/diag_summary.py
+--- a/scripts/diag_summary.py
++++ b/scripts/diag_summary.py
+@@ -984,7 +984,7 @@
+                     raise Refused(f"{stem}: answer {at + 1} is {identities[at]}, and "
+                                   f"{first_answers[name][0]}'s is {first_answers[name][1][at]}: "
+                                   "the levels or the rounds answer differently")
+-                timed = answers[1:]
++                timed = answers
+                 if any(not isinstance(answer.get("kernel_runs"), dict) for answer in timed):
+                     unshown[name].append(("the kernels each level ran", f"{stem}: an answer "
+                                           "gives no kernel_runs, so its cap is not shown to "

@@ -6,8 +6,10 @@
 # a preset, and so its compile flags, or a different tool.
 #
 # The market data is not available here, so tests that need it skip visibly: ItchRealDay shows
-# as skipped in the summary table, and is not a pass. There is no .venv either, so py-compare
-# shows as SKIP. No job uses a secret.
+# as skipped in the summary table, and is not a pass. The repo job makes the comparison's
+# .venv from compare/requirements.lock, by hash, so py-compare runs its fast tests here, and
+# --no-skips fails any step that would skip, so a named step cannot pass by not running. No
+# job uses a secret.
 #
 # It is validated locally by actionlint. Its first run on GitHub failed 10 of the 14 jobs;
 # docs/NOTES.md, "The first runs on GitHub Actions", has the causes and fixes. All 14 passed at
@@ -18,6 +20,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -36,6 +39,37 @@ env:
   FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '1800' || '240' }}
 
 jobs:
+  # The everyday check, whole and on its own, so that a branch rule can require this one job. It
+  # has no condition and uses no secret. --fast lets no step skip; --no-skips says so here too.
+  fast-check:
+    name: fast-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The whole history, for the same reason as below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Run the fast check
+        run: scripts/check.sh --fast --no-skips
+
+      - name: Keep logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-fast
+          path: build/check/
+          if-no-files-found: ignore
+          retention-days: 14
+
   check:
     name: ${{ matrix.check.name }} on ${{ matrix.host.name }}
     runs-on: ${{ matrix.host.runner }}
@@ -49,18 +83,27 @@ jobs:
           - { name: linux-x86-64, runner: ubuntu-24.04, machine: x86_64 }
           - { name: macos-arm64, runner: macos-15, machine: arm64 }
         check:
-          - { name: unit, only: "dev-test,oracle" }
+          - { name: unit, only: "dev-test,oracle,acceptance" }
           - { name: asan-ubsan, only: "asan-test" }
           - { name: tsan, only: "tsan-test" }
           - { name: clang-tidy, only: "clang-tidy" }
           - { name: fuzz-codecs, only: "fuzz-dictionary,fuzz-gorilla-timestamps,fuzz-gorilla-xor,fuzz-pfor,fuzz-run-length,fuzz-stream-vbyte" }
           - { name: fuzz-stores, only: "fuzz-columns,fuzz-container,fuzz-itch-frame,fuzz-itch-message,fuzz-itch-query,fuzz-itch-store,fuzz-stub-store" }
           - { name: coverage, only: "coverage" }
-          - { name: repo, only: "py-scripts,py-compare,check-results,check-compare,render-check,actionlint,hygiene" }
+          - { name: repo, only: "py-scripts,py-compare,check-results,check-compare,writeup-check,actionlint,hygiene" }
+          # The records made by hours of runs, against the code they are of: check-ties holds
+          # every results file, the fault proof's among them, and render-check G-3's fuzzing. A
+          # change to src/ leaves this job red until those records are made again, so a branch
+          # rule should not require it. The other jobs do not wait on a record.
+          - { name: records, only: "check-ties,render-check" }
     steps:
+      # The whole history, not the default single commit: check_fuzz.py, in render-check, and
+      # check_ties.py, in check-ties, compare the code with the commit each results file was
+      # measured at, which a later commit holds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -71,10 +114,17 @@ jobs:
       - name: Confirm the runner is the host this job names
         run: test "$(uname -m)" = "${{ matrix.host.machine }}"
 
+      - name: Make the comparison's Python environment, for py-compare
+        if: matrix.check.name == 'repo'
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r compare/requirements.lock
+
       - name: Run the checks
         env:
           ONLY: ${{ matrix.check.only }}
-        run: scripts/check.sh --fuzz-seconds "$FUZZ_SECONDS" --only "$ONLY"
+        run: scripts/check.sh --no-skips --fuzz-seconds "$FUZZ_SECONDS" --only "$ONLY"
 
       - name: Keep logs and crashers
         if: failure()

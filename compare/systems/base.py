@@ -9,6 +9,8 @@ memory is that step's alone.
     start_service()      server up. Fails if its ports are not free
     open()               the client, in the worker
     settings_in_force()  everything requested against what the engine says. Raises
+    input_paths(columns) the files a write reads
+    ready_input(columns) before the write's clock: what its input needs, and the record of it
     ingest(columns, table)  everything, durable under the class. Returns timings
     settings_after_ingest()  what only the stored form can show. Raises
     probe_flush(table)   a small commit. dirty_paths() are read straight after it returns
@@ -27,6 +29,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from compare import coldcache
 from compare.durability import CLASS_B
 from compare.settings import durability_verdict
 
@@ -59,6 +62,9 @@ class System(ABC):
     # Files a commit leaves dirty by design, as compiled patterns on their relative paths.
     # A result lists them by name. Everything else must be clean under class B.
     flush_exempt = ()
+    # Whether a cold figure holds the system's whole open of its store: each system's module
+    # says why. Where it does, no byte of the store may be resident when the clock starts.
+    open_inside_cold_clock = False
 
     def __init__(self, context):
         self.context = context
@@ -118,6 +124,11 @@ class System(ABC):
     def close(self):
         """Closes the client."""
 
+    def reported_open_seconds(self):
+        """The store's open as the engine timed it, where it opens the store outside its query
+        call and the cold clock adds that open to the query; None elsewhere."""
+        return None
+
     @abstractmethod
     def settings_in_force(self):
         """Requested against in force, as Setting.as_json dicts. Raises SettingsMismatch."""
@@ -134,6 +145,32 @@ class System(ABC):
     @abstractmethod
     def ingest(self, columns, table):
         """Stores every row, durably for the class, and returns when it is readable."""
+
+    def input_paths(self, columns):
+        """The files a write reads: the export's column files, unless the system's natural
+        input is another. Their residency is read just before the write's clock starts."""
+        return [Path(columns.directory)]
+
+    def ready_input(self, columns):
+        """Before the write's clock: whatever its input needs. Returns the record of it. On the
+        slice the export is read through by tick_coldcache warm and must be wholly resident, as
+        tick-store's source is (review F-10); a day's export is taken as the cache holds it,
+        since the full day's write protocol stays as it was (review F-2)."""
+        if self.context.full_day:
+            return {"what": "nothing: the input is taken as the cache holds it"}
+        warmed = coldcache.warm(self.context.layout, [Path(columns.directory)])
+        if warmed["resident_pages"] != warmed["pages"]:
+            raise coldcache.ProofFailed(
+                f"the export was not made resident before the write: {warmed['resident_pages']} "
+                f"of its {warmed['pages']} pages after tick_coldcache warm")
+        return {"what": "the export's column files, read through by tick_coldcache warm",
+                "pages": warmed["pages"], "resident_pages": warmed["resident_pages"], "warms": 1}
+
+    @classmethod
+    def write_times(cls, full_day):
+        """{"seconds", "engine_only_seconds"}: what a write's total and engine-only seconds hold
+        on this system. engine_only_seconds is the total less python_seconds."""
+        raise NotImplementedError
 
     def stream_chunk_rows(self):
         """Rows per chunk for ingest_stream: a multiple of the stored unit, so a chunk's end
@@ -238,3 +275,9 @@ class System(ABC):
     @abstractmethod
     def versions():
         """Exact versions, from the running code and not from a pin."""
+
+    @staticmethod
+    def versions_read(facts):
+        """Versions only a running service gives, from each class's `service_facts`: none for
+        a system with no service."""
+        return {}

@@ -51,7 +51,10 @@ namespace tick_store::harness {
 
 namespace {
 
-constexpr std::string_view kToolVersion = "3";
+// 4: creation heads count a U by its replaced order's side and a step to a head no value
+// has reached by none, and each verdict says whether it leaves out the permutation (review
+// D-8, D-10, RD-2). No file of version 4 was published before RD-2, so it needed no 5.
+constexpr std::string_view kToolVersion = "4";
 constexpr std::size_t kLocates = std::size_t{1} << 16U;
 // Bytes a reader needs per stream beyond its blocks: the value count, and for a
 // per-locate stream the locate it belongs to.
@@ -1129,7 +1132,7 @@ public:
         }
         ++values_;
         if (into.pending.size() == options_->block_values) {
-            flush(into, stream, locate);
+            flush(into, stream, locate_of(stream));
         }
     }
 
@@ -1358,6 +1361,9 @@ struct LiveOrder {
     std::uint32_t locate_ordinal = 0;
     std::uint32_t shares = 0;
     std::uint16_t locate = 0;
+    // Its side: an add's own, or for U's new reference the replaced order's, if known.
+    bool sell = false;
+    bool side_known = false;
     bool used = false;
 };
 
@@ -1510,10 +1516,13 @@ private:
     std::uint32_t now_ = 0;
 };
 
-// Who last touched a head: the add's locate, side and MPID, if it had one.
+// Who last touched a head: the creation's locate, side and MPID, if it had one. A U's new
+// order has the side of the order it replaces, unknown if that is not on the book. A head
+// no value has reached yet has this default owner, whose side is unknown too (review RD-2).
 struct HeadOwner {
     std::uint16_t locate = 0;
     bool sell = false;
+    bool side_known = false;
     bool has_mpid = false;
     std::uint32_t mpid = 0;
 };
@@ -1540,7 +1549,10 @@ public:
             ++m.head_steps;
             const HeadOwner& before = owners_[token];
             m.same_locate += before.locate == owner.locate ? 1U : 0U;
-            m.same_side += before.sell == owner.sell ? 1U : 0U;
+            if (before.side_known && owner.side_known) {
+                ++m.side_steps;
+                m.same_side += before.sell == owner.sell ? 1U : 0U;
+            }
             if (before.has_mpid && owner.has_mpid) {
                 ++m.mpid_steps;
                 m.same_mpid += before.mpid == owner.mpid ? 1U : 0U;
@@ -1557,7 +1569,10 @@ public:
         if (seen_) {
             ++m.consecutive;
             m.consecutive_same_locate += previous_.locate == owner.locate ? 1U : 0U;
-            m.consecutive_same_side += previous_.sell == owner.sell ? 1U : 0U;
+            if (previous_.side_known && owner.side_known) {
+                ++m.consecutive_side_pairs;
+                m.consecutive_same_side += previous_.sell == owner.sell ? 1U : 0U;
+            }
             if (previous_.has_mpid && owner.has_mpid) {
                 ++m.consecutive_mpid;
                 m.consecutive_same_mpid += previous_.mpid == owner.mpid ? 1U : 0U;
@@ -1811,6 +1826,8 @@ private:
                               .locate_ordinal = static_cast<std::uint32_t>(locate_creations_[locate]),
                               .shares = shares,
                               .locate = locate,
+                              .sell = owner.sell,
+                              .side_known = owner.side_known,
                               .used = true};
         if (!book_.insert(order)) {
             ++duplicate_creations_;
@@ -1898,7 +1915,8 @@ private:
                 }
                 put(kColumnMpid, locate, mpid);
             }
-            const HeadOwner owner{.locate = locate, .sell = sell, .has_mpid = kHasMpid, .mpid = mpid};
+            const HeadOwner owner{
+                .locate = locate, .sell = sell, .side_known = true, .has_mpid = kHasMpid, .mpid = mpid};
             add_heads_.observe(ref, owner);
             create(ref, locate, timestamp, typed.shares, owner);
         } else if constexpr (std::same_as<M, itch::OrderExecuted>) {
@@ -1928,8 +1946,12 @@ private:
         } else if constexpr (std::same_as<M, itch::OrderReplace>) {
             const std::uint64_t original = typed.original_order_reference_number;
             const std::uint64_t replacement = typed.new_order_reference_number;
-            const HeadOwner owner{.locate = locate, .sell = false, .has_mpid = false, .mpid = 0};
+            // U carries no side: the new order keeps the replaced order's, if it is known.
+            HeadOwner owner{
+                .locate = locate, .sell = false, .side_known = false, .has_mpid = false, .mpid = 0};
             if (LiveOrder* order = name(Naming::replace, original, slot, locate, timestamp)) {
+                owner.sell = order->sell;
+                owner.side_known = order->side_known;
                 book_.erase(order);
             }
             put(kColumnReplacePrice, locate, price(typed.price));
@@ -2200,6 +2222,10 @@ void write_comparison(JsonWriter& json, const ColumnResult& column) {
         json.field("target_bits_per_value_at_most", target->limit);
         json.field("met", bits_per_value(*best) <= target->limit);
         json.field("gap_bits_per_value", bits_per_value(*best) - target->limit);
+        // A per-locate column's bits leave out the locate sequence that rebuilds file
+        // order (not_counted, permutation_estimate), so its verdict does too.
+        json.field("excludes_permutation", column.spec->order == StreamOrder::per_locate ||
+                                               column.spec->order == StreamOrder::per_locate_side);
     }
     if (column.spec->kind == ValueKind::timestamp_ns) {
         json.field("census_ideal_delta_bits", column.ideal_delta_bits);
@@ -2294,12 +2320,15 @@ void write_heads(JsonWriter& json, std::string_view key, const HeadModes& m) {
     json.field("distinct_gaps", m.distinct_gaps);
     json.field("head_steps", m.head_steps);
     json.field("head_same_locate_share", share_of(m.same_locate, m.head_steps));
-    json.field("head_same_side_share", share_of(m.same_side, m.head_steps));
+    json.field("head_side_steps", m.side_steps);
+    json.field("head_same_side_share", share_of(m.same_side, m.side_steps));
     json.field("head_mpid_steps", m.mpid_steps);
     json.field("head_same_mpid_share", share_of(m.same_mpid, m.mpid_steps));
     json.field("consecutive_pairs", m.consecutive);
     json.field("consecutive_same_locate_share", share_of(m.consecutive_same_locate, m.consecutive));
-    json.field("consecutive_same_side_share", share_of(m.consecutive_same_side, m.consecutive));
+    json.field("consecutive_side_pairs", m.consecutive_side_pairs);
+    json.field("consecutive_same_side_share",
+               share_of(m.consecutive_same_side, m.consecutive_side_pairs));
     json.field("consecutive_mpid_pairs", m.consecutive_mpid);
     json.field("consecutive_same_mpid_share",
                share_of(m.consecutive_same_mpid, m.consecutive_mpid));
@@ -2410,8 +2439,12 @@ constexpr std::string_view kUsage =
     CliOptions options;
     options.source = args[0];
     options.output = args[1];
+    FlagsSeen seen;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string_view flag = args[i];
+        if (!seen.first(flag)) {
+            return std::nullopt;
+        }
         if (flag == "--prove-all-price4") {
             options.prove_all_price4 = true;
             continue;
@@ -2520,7 +2553,8 @@ std::expected<EvalResult, std::string> evaluate_codecs(std::span<const std::byte
         // The cursor returns no empty payload, and only that fails to decode.
         const auto message = itch::decode(frame->payload);
         if (!message.has_value()) {
-            return std::unexpected(itch::to_string(message.error()));
+            return std::unexpected(
+                std::format("the source did not decode: {}", itch::to_string(message.error())));
         }
         walk.observe(*message, frame->payload);
     }
@@ -2563,7 +2597,7 @@ int run_codec_eval_cli(std::span<const std::string_view> arguments,
                                                     .columns = options->columns,
                                                     .observe_block = {}});
     if (!result.has_value()) {
-        output.err += std::format("the source did not decode: {}\n", result.error());
+        output.err += std::format("{}\n", result.error());
         return kExitUsageOrIo;
     }
     std::vector<Price4Proof> proofs;
@@ -2584,6 +2618,7 @@ int run_codec_eval_cli(std::span<const std::string_view> arguments,
     json.field("commit",
                provenance.commit.substr(0, std::min<std::size_t>(12, provenance.commit.size())));
     json.field("tree_dirty", provenance.tree_dirty);
+    json.field("commit_source", provenance.commit_source);
     json.field("compiler", provenance.compiler);
     json.field("build_type", provenance.build_type);
     json.field("sanitizers", provenance.sanitizers);

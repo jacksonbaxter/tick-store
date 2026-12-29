@@ -9,7 +9,8 @@
 //       durability mode named: it is never a default. Prints a JSON summary, which lists in
 //       `flushes` every flush the writer made, through the real system calls, with what it was
 //       called on, the file or its directory, and its result. --first-records stores only the
-//       source's first N records, with no tail: the comparison harness's small commit.
+//       source's first N records, with no tail: the comparison harness's small commit. A source
+//       of fewer than N records is stored whole, its tail included.
 //   tick_roundtrip ingest-stub <source> <store>
 //       The same through the Phase 2 stub store, which the stub's own tests still use.
 //   tick_roundtrip verify <source> <store> [--expect-sha256 HEX] [--no-checksums]
@@ -27,11 +28,14 @@
 //       Flips one bit of a file in place. Bit 0 is the least significant bit.
 //
 // Exit codes: 0 pass; 1 mismatch, including a store its parser refuses; 2 usage or I/O
-// error. JSON on stdout holds no paths.
+// error, a flag given twice included, here and in every tool. JSON on stdout holds no paths.
 
+#include <algorithm>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tick_store::harness {
 
@@ -44,7 +48,32 @@ struct CliOutput {
     std::string err;
 };
 
+// The flags a command line has given so far, so that each tool takes a flag once: a repeat is
+// a usage error, never "the last one wins". Every tool's parser uses it.
+class FlagsSeen {
+public:
+    // False if `flag` was given before.
+    [[nodiscard]] bool first(std::string_view flag) {
+        if (std::ranges::find(seen_, flag) != seen_.end()) {
+            return false;
+        }
+        seen_.push_back(flag);
+        return true;
+    }
+
+private:
+    std::vector<std::string_view> seen_;
+};
+
 // `arguments` excludes the program name. Returns the exit code.
 [[nodiscard]] int run_roundtrip_cli(std::span<const std::string_view> arguments, CliOutput& output);
+
+// What every tool's main does last: writes `output.out` to `out` and `output.err` to `err`, and
+// flushes both. Returns `code`, unless `output.out` could not be written whole, which would
+// otherwise pass unseen, since the flush at exit ignores errors and a full disk or closed pipe
+// would end in exit 0 with the JSON cut short. Then it says so on `err` and returns
+// kExitUsageOrIo, or `code` if that is already a failure.
+[[nodiscard]] int write_cli_output(const CliOutput& output, int code, std::FILE* out = stdout,
+                                   std::FILE* err = stderr);
 
 }  // namespace tick_store::harness

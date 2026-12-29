@@ -249,13 +249,23 @@ struct HeadModes {
     std::uint64_t distinct_gaps = 0;
     // Steps that extend a head, tokens 0 to 6.
     std::uint64_t head_steps = 0;
+    // Among all head steps. A step to a head no value has reached yet stays in head_steps, as
+    // it does not in side_steps, and is compared with the default owner's locate, 0, so it
+    // counts as the same locate only for a value of locate 0. That is at most
+    // codec::kHeadDeltaHeads steps in a stream (review RR-2).
     std::uint64_t same_locate = 0;
+    // Among head steps where both sides are known. A U carries no side: its new order keeps
+    // the side of the order it replaces, unknown if that order is not on the book. A step to
+    // a head no value has reached yet has no side to compare with, so it is not counted.
+    std::uint64_t side_steps = 0;
     std::uint64_t same_side = 0;
     // Among steps where both messages are F, so both carry an MPID.
     std::uint64_t mpid_steps = 0;
     std::uint64_t same_mpid = 0;
     std::uint64_t consecutive = 0;
     std::uint64_t consecutive_same_locate = 0;
+    // Among consecutive pairs where both sides are known.
+    std::uint64_t consecutive_side_pairs = 0;
     std::uint64_t consecutive_same_side = 0;
     std::uint64_t consecutive_mpid = 0;
     std::uint64_t consecutive_same_mpid = 0;
@@ -358,7 +368,10 @@ struct Price4Proof {
 // Where a result came from, which the tool fills from its build.
 struct EvalProvenance {
     std::string_view commit;
+    // As BuildInfo's: compared with `commit` only when commit_source is "git" (A-8).
     bool tree_dirty = true;
+    // "git", "export" or "unknown", as BuildInfo's.
+    std::string_view commit_source = "unknown";
     std::string_view compiler;
     std::string_view build_type;
     std::string_view sanitizers;

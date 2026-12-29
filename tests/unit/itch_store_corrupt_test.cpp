@@ -9,14 +9,17 @@
 #include "itch_store_fixture.hpp"
 #include "stub_fixture.hpp"
 #include "test_bytes.hpp"
+#include "tick_store/codec/codec_error.hpp"
 #include "tick_store/codec/registry.hpp"
 #include "tick_store/codec/zstd_frame.hpp"
 #include "tick_store/harness/itch_store_record_reader.hpp"
 #include "tick_store/harness/roundtrip.hpp"
 #include "tick_store/itch/message.hpp"
 #include "tick_store/store/container.hpp"
+#include "tick_store/store/crc32c.hpp"
 #include "tick_store/store/itch_store.hpp"
 #include "tick_store/store/itch_store_reader.hpp"
+#include "tick_store/store/itch_store_writer.hpp"
 
 #include <gtest/gtest.h>
 
@@ -25,6 +28,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <ios>
@@ -402,7 +406,7 @@ TEST(ItchStoreCorrupt, DirectoryFields) {
         StoreParts parts = test::parts_of(base_file());
         put_field(parts.section(kStoreSection).bytes, kStoreRecordCountOffset, 8, 24);
         put_field(parts.section(kStoreSection).bytes, kStoreSegmentCountOffset, 8, 3);
-        expect_refused(parts.build(), "segment index", ItchStoreErrorKind::bad_metadata);
+        expect_refused(parts.build(), "segment count", ItchStoreErrorKind::bad_metadata);
     }
     {
         // A block under a codec its column does not take.
@@ -422,6 +426,37 @@ TEST(ItchStoreCorrupt, DirectoryFields) {
         block.bytes = std::move(wrapped);
         expect_refused(parts.build(), "column codec", ItchStoreErrorKind::bad_segment);
     }
+}
+
+// Where the two directory refusals point (review C-8). An empty block metadata, which the
+// container allows, is refused where the block's metadata would be, in the footer, not at
+// byte 0, the container's magic.
+TEST(ItchStoreCorrupt, AnEmptyBlockMetadataIsReportedInTheFooter) {
+    StoreParts parts = test::parts_of(base_file());
+    const std::size_t b = parts.block_index(0, Column::timestamp);
+    parts.blocks[b].metadata.clear();
+    const Bytes file = parts.build();
+    const auto error = first_error(file);
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->field, "metadata size");
+    EXPECT_EQ(error->block, b);
+    const auto parser = ContainerParser::open(file);
+    ASSERT_TRUE(parser.has_value());
+    EXPECT_GE(error->offset, parser->footer_offset()) << to_string(*error);
+    EXPECT_LT(error->offset, file.size()) << to_string(*error);
+}
+
+// A header of no segments over a file that has them: the refusal names the header's count,
+// not a count less one that wraps to 2^64 - 1.
+TEST(ItchStoreCorrupt, AHeaderOfNoSegmentsNamesItsCount) {
+    StoreParts parts = test::parts_of(base_file());
+    put_field(parts.section(kStoreSection).bytes, kStoreRecordCountOffset, 8, 0);
+    put_field(parts.section(kStoreSection).bytes, kStoreSegmentCountOffset, 8, 0);
+    const auto error = first_error(parts.build());
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->field, "segment count") << to_string(*error);
+    EXPECT_EQ(error->expected, 0U) << to_string(*error);
+    EXPECT_EQ(error->actual, 1U) << to_string(*error);
 }
 
 // --- A segment's columns ----------------------------------------------------------------
@@ -793,6 +828,53 @@ TEST(ItchStoreCorrupt, LocateRunFields) {
     }
 }
 
+// After a seek that fails, next() gives that failure until a seek succeeds, rather than
+// the rest of the segment before or an empty segment (review C-7): once where the columns
+// cannot be read, and once where they are read but do not fit together.
+TEST(ItchStoreCorrupt, NextAfterAFailedSeekGivesTheFailure) {
+    const Bytes file = base_file();
+    std::vector<Bytes> broken;
+    {
+        // More runs than typed records: read_columns refuses.
+        StoreParts parts = test::parts_of(file);
+        put_field(parts.block(1, Column::locate_run).metadata, kMetaValueCountOffset, 4, kN + 1);
+        broken.push_back(parts.build());
+    }
+    {
+        // A first run not at 0: load() refuses.
+        StoreParts parts = test::parts_of(file);
+        std::vector<std::uint64_t> starts = test::column_values(file, 1, Column::locate_run_start);
+        starts[0] = 1;
+        test::set_column(parts, 1, Column::locate_run_start, starts);
+        broken.push_back(parts.build());
+    }
+    for (std::size_t i = 0; i < broken.size(); ++i) {
+        SCOPED_TRACE(i == 0 ? "read_columns refuses" : "load refuses");
+        auto reader = ItchStoreReader::open_bytes(broken[i]);
+        ASSERT_TRUE(reader.has_value()) << to_string(reader.error());
+        SegmentReader records;
+        ASSERT_TRUE(records.seek(*reader, 0).has_value());
+        const auto first = records.next();
+        ASSERT_TRUE(first.has_value());
+        ASSERT_TRUE(first->has_value());
+        const Bytes first_payload = test::payload_of(**first);
+        const auto failed = records.seek(*reader, 1);
+        ASSERT_FALSE(failed.has_value());
+        for (int twice = 0; twice < 2; ++twice) {
+            const auto next = records.next();
+            ASSERT_FALSE(next.has_value())
+                << (next->has_value() ? "a record of the segment before" : "an empty segment");
+            EXPECT_EQ(next.error(), failed.error());
+        }
+        // A seek that succeeds clears it.
+        ASSERT_TRUE(records.seek(*reader, 0).has_value());
+        const auto again = records.next();
+        ASSERT_TRUE(again.has_value());
+        ASSERT_TRUE(again->has_value());
+        EXPECT_EQ(test::payload_of(**again), first_payload);
+    }
+}
+
 // The time bases of the same segment: one value, its least time, and the times' residuals
 // over the larger of it and the time before in the run.
 TEST(ItchStoreCorrupt, TimeBaseFields) {
@@ -978,6 +1060,125 @@ TEST(ItchStoreCorrupt, SeekIndexRulesParsedAlone) {
     refused = parse_seek(two, kSeekGroupRecords + 3);
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().field, "seek count");
+}
+
+// --- The text of an error ------------------------------------------------------------
+
+// Gate finding 3: a store error names each place once and prints no number its check did
+// not compare. A flipped payload bit names the block, its segment and column, and the
+// container's CRC failure with the stored and the computed CRC; the outer error, which
+// compared nothing itself, once added ": expected 0, have 0" and the same offset again.
+TEST(ItchStoreErrorText, AFlippedBlockBitNamesTheBlockAndBothChecksums) {
+    Bytes file = base_file();
+    const std::size_t b = test::parts_of(file).block_index(1, Column::timestamp);
+    BlockInfo info;
+    {
+        const auto parser = ContainerParser::open(file);
+        ASSERT_TRUE(parser.has_value());
+        const auto found = parser->block_info(b);
+        ASSERT_TRUE(found.has_value());
+        info = *found;
+    }
+    const auto at = static_cast<std::size_t>(info.payload_offset);
+    file[at] ^= std::byte{0x02};
+    const std::uint32_t computed =
+        block_crc(info.codec, std::span<const std::byte>{file}.subspan(at, info.payload_size));
+    const auto error = first_error(file);
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(to_string(*error),
+              std::format("container: block, segment 1, column timestamp, block {} (bad checksum: "
+                          "block at offset {}: expected {}, have {})",
+                          b, info.payload_offset, info.crc, computed));
+}
+
+TEST(ItchStoreErrorText, AFlippedFooterBitNamesTheFootersChecksum) {
+    Bytes file = base_file();
+    std::uint64_t footer = 0;
+    {
+        const auto parser = ContainerParser::open(file);
+        ASSERT_TRUE(parser.has_value());
+        footer = parser->footer_offset();
+    }
+    file[static_cast<std::size_t>(footer)] ^= std::byte{0x02};
+    const std::size_t trailer = file.size() - kTrailerSize;
+    const std::uint64_t stored = get_field(file, trailer + kTrailerFooterCrc, 4);
+    const std::uint32_t computed = crc32c(std::span<const std::byte>{file}.subspan(
+        static_cast<std::size_t>(footer), trailer - static_cast<std::size_t>(footer)));
+    const auto error = first_error(file);
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(to_string(*error),
+              std::format("container: structure (bad checksum: footer at offset {}: expected {}, "
+                          "have {})",
+                          footer, stored, computed));
+}
+
+// The other errors built the same way, each with no pair where its check compares none.
+TEST(ItchStoreErrorText, AnErrorThatComparesNothingPrintsNoPair) {
+    StoreParts parts = test::parts_of(base_file());
+    for (ContainerPart& part : parts.sections) {
+        if (part.section_name == kTailSection) {
+            part.section_name = "other";
+        }
+    }
+    const auto missing = first_error(parts.build());
+    ASSERT_TRUE(missing.has_value());
+    EXPECT_EQ(to_string(*missing), "container: tail section (not found: section)");
+
+    auto writer = ItchStoreWriter::in_memory({.segment_records = 4});
+    ASSERT_TRUE(writer.has_value());
+    ASSERT_TRUE(writer->finish({}).has_value());
+    const auto late = writer->append(test::add(1, 1, 1));
+    ASSERT_FALSE(late.has_value());
+    EXPECT_EQ(to_string(late.error()), "invalid argument: append after finish");
+    const auto twice = writer->finish({});
+    ASSERT_FALSE(twice.has_value());
+    EXPECT_EQ(to_string(twice.error()), "invalid argument: finish twice");
+
+    // A codec's refusal: the codec error carries the numbers, the store error the place.
+    StoreParts cut = test::parts_of(base_file());
+    ContainerPart& block = cut.block(0, Column::timestamp);
+    ASSERT_NE(block.codec, codec::CodecId::zstd);
+    block.bytes.resize(block.bytes.size() - 1);
+    const Bytes file = cut.build();
+    const auto codec_error = first_error(file);
+    ASSERT_TRUE(codec_error.has_value());
+    ASSERT_EQ(codec_error->kind, ItchStoreErrorKind::codec);
+    ASSERT_TRUE(codec_error->codec.has_value());
+    EXPECT_EQ(to_string(*codec_error),
+              std::format("codec: {}, segment 0, column timestamp, block {}, file byte {} ({})",
+                          codec_error->field, cut.block_index(0, Column::timestamp),
+                          codec_error->offset, codec::to_string(*codec_error->codec)));
+}
+
+// Every cut of a file and a flipped byte every few bytes, with CRCs on and off, reach most
+// of the reader's refusals: none prints a pair its check did not set, or an offset twice.
+TEST(ItchStoreErrorText, NoRefusalOfACutOrFlippedFilePrintsAnUnsetPair) {
+    const Bytes file = base_file();
+    std::vector<Bytes> broken;
+    for (std::size_t size = 0; size < file.size(); size += 3) {
+        broken.emplace_back(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(size));
+    }
+    for (std::size_t at = 0; at < file.size(); at += 5) {
+        Bytes flipped = file;
+        flipped[at] ^= std::byte{0x10};
+        broken.push_back(std::move(flipped));
+    }
+    std::size_t refusals = 0;
+    for (const Bytes& bad : broken) {
+        for (const Checksums checksums : {Checksums::verify, Checksums::skip}) {
+            const auto error = first_error(bad, {.checksums = checksums});
+            if (!error.has_value()) {
+                continue;
+            }
+            ++refusals;
+            const std::string text = to_string(*error);
+            EXPECT_EQ(text.find("expected 0, have 0"), std::string::npos) << text;
+            if (error->container.has_value() && error->offset == error->container->offset) {
+                EXPECT_EQ(text.find("file byte"), std::string::npos) << text;
+            }
+        }
+    }
+    EXPECT_GT(refusals, broken.size());
 }
 
 // --- The golden file ------------------------------------------------------------------

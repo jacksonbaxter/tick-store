@@ -1,0 +1,13 @@
+diff --git a/scripts/proof_shards.py b/scripts/proof_shards.py
+index 987f6a7..16b8ca6 100644
+--- a/scripts/proof_shards.py
++++ b/scripts/proof_shards.py
+@@ -223,7 +223,7 @@ def entry_problems(entry, fault, fingerprint, clean_places, shard):
+     if entry.get("fingerprint") != fingerprint:
+         problems.append(f"its fingerprint is {entry.get('fingerprint')!r}, and the fault's is "
+                         f"{fingerprint!r} now")
+-    for field, value in (("check", fault.check), ("what", fault.what),
++    for field, value in (("check", fault.check),
+                          ("kind", "patch" if prove_checks.patch_of(fault) else "mutation"),
+                          ("expected_exit", fault.expected_exit),
+                          ("expected_string", fault.expected_string)):

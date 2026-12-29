@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index b168744..ca08142 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -1262,7 +1262,7 @@ def main(argv=None):
+     # A checkout with no map at all: each id of the earlier history above was refused for it.
+     no_map = bool(history and resolver_of(args.repo).missing
+                   and (refused_ids or counts.get("refused")))
+-    if no_map:
++    if False:
+         print(f"check_ties: {commit_ids.MAP} is missing: an id of the earlier history resolves "
+               "only through its row there, so each such id is refused; restore the map",
+               file=sys.stderr)

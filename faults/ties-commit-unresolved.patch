@@ -1,0 +1,13 @@
+diff --git a/scripts/check_ties.py b/scripts/check_ties.py
+index 62acf56..1b155be 100644
+--- a/scripts/check_ties.py
++++ b/scripts/check_ties.py
+@@ -903,7 +903,7 @@ def judge(repo, path, name, pins, history):
+         if answer.state == commit_ids.REFUSED:
+             refusals.append(f"{commit[:12]} {answer.reason}")
+             continue
+-        changed = measured_changes(repo, full, kind)
++        changed = measured_changes(repo, commit, kind)
+         if changed:
+             problems.append(f"measured at {commit[:12]}, and what it measures changed since: "
+                             f"{shown(changed)}. Measure it again at this code")

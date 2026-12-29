@@ -1,0 +1,12 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -1215,7 +1215,7 @@
+             raise Refused(f"{show(name)}: no part {unknown} in {labels}")
+         parts = [part for part in parts if part[0] in spec["parts"]]
+     try:
+-        return render_results.verdict_class(parts)
++        return "met" if all(part[2] is True for part in parts) else "missed"
+     except render_results.TargetError as error:
+         raise Refused(f"{show(name)}: {error}") from error
+ 

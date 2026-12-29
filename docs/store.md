@@ -45,7 +45,8 @@ its messages name that were created before it, it carries as its import list (be
 
 The file has exactly these three sections. The reader refuses any version but 3. Version 1, which
 kept the locate column in file order and had no seek index or plain flag, and version 2, which
-kept every segment in file order with each column one block, are no longer read.
+kept every segment in file order with each column one block, are no longer read. Neither was ever
+released.
 
 ## Block metadata
 
@@ -233,7 +234,12 @@ ties them together, decodes the records in stored order, and gives them back in 
 for the oracle, so `tick_roundtrip verify` reads the store through the whole path.
 
 Errors name what refused and where: the segment, the block, the column, the file byte, the record
-and the value's index in its column, whichever apply, with the expected and actual values.
+and the value's index in its column, whichever apply, with the expected and actual values where
+the check compared values. A container's or a codec's refusal is given in its own words, in
+parentheses, with its own values and offset, and the store's error adds only the place. A flipped
+bit in a payload reads `container: block, segment 32, column timestamp, block 56537 (bad checksum:
+block at offset 878190723: expected 2290514605, have 1031937585)`: the stored CRC, then the one
+computed.
 
 ### Queries
 
@@ -285,6 +291,40 @@ count for byte columns. Stored order comes back by a counting sort for the colum
 type, O(N), and a sort of the adds by key, O(A log A) for A adds; file order by each record's
 index, O(N). Each reference is one list lookup. Nothing outside segment k is read but the `symbols` section, parsed once at open.
 
+Two codec costs are not linear in the values, and a reader of files it did not write should
+budget for them, since the reader takes every dictionary mode in every dictionary column. A
+dictionary block in mode 2, move-to-front, turns each rank r into an index by moving r 16-bit
+list entries, and r may be up to K - 1 = 2,047 (`kDictMtfMaxEntries` is 2,048), so it costs up
+to 2,047 moves, 4,094 bytes, per value, not O(1). A valid block of 2^20 values all of rank 2,047
+over a dictionary of 0 to 2,047 is 7,342 bytes and asks for 2^20 x 2,047 x 2 = 4.29 GB of
+moves. A block in modes 0 or 1 checks its K entries for a repeat by a hash set that sorts a copy
+when entries crowd one slot, O(K log K) at worst, K at most the block's count. The column
+decoder reads each block's count before decoding it and refuses one that would pass the piece's
+count, and the dictionary and run-length decoders read each nested block's count before decoding
+it and refuse one other than the entries, values or runs they need, so neither cost, nor a nested
+block's own decode, reaches past the values a piece declares: at most 16,384 values a piece,
+which in mode 2 is at most 67 MB of moves. For an untrusted file, then, assume a dictionary column
+costs up to 2,047 16-bit moves a value and every other column O(1) a value, on top of what this
+section lists (B-1, B-3, B-4 and R-1 in `docs/REVIEW.md`).
+
+Memory is bounded by the records, not by the file. The reader checks every column's count against
+what the segment's own records need before it inflates or allocates anything: the type column's
+count is the summary's, every typed column's count follows from the types, a fixed number a
+record (the counts listed above), the import list is held to the references, the run directory and
+the stock exceptions to the typed records and the records,
+and a zstd payload's inner size to the bytes its count needs. One column has no tighter bound than
+that: `raw_bytes` holds each raw record's own bytes, up to 65,535 a record, so a segment of R raw
+records may need R x 65,535 values, and a column holds at most 2^32 - 1. The reader keeps each value
+as 8 bytes, beside the inflated bytes while it decodes and a byte a value for the records it
+gives back, about 9 bytes a raw byte at the peak. A zstd RLE block stores up to 128 KiB of one byte
+in 4 bytes, so the file can be far smaller than that: 16 raw records of 65,535 equal bytes make a 666-byte
+file whose `raw_bytes` the reader holds in 8,388,480 bytes
+(`ItchStoreSizes.RawBytesAreBoundedByTheirRecordsNotByTheFile`). At the limit, 65,537 such records,
+2^32 - 1 raw bytes, the file is about 130 KiB by that ratio (a calculation, not measured) and
+reading the segment asks for about 36 GiB. The real writer makes the same file from a 4 GiB source,
+so it is a valid file, not a format violation; a reader of files it did not write should cap the
+memory it gives one segment (review C-4).
+
 ## Writing
 
 `ItchStoreWriter` takes one message at a time and writes each segment as it fills, so its private
@@ -300,5 +340,12 @@ table's 256 KiB index with 10 bytes per symbol. The container keeps 12 bytes of 
 and each segment summary for the footer. `docs/NOTES.md` has the footprint measured on the full days.
 The durability class,
 `page_cache` or `device_flush`, is a parameter of `ItchStoreWriter::create` and of `tick_roundtrip
-ingest`, never a default. The writer refuses a timestamp over 48 bits and a raw message that is
+ingest`, never a default.
+
+Ingest to one store path from one process at a time, and never to the source's own path or from a
+source named `<store>.partial`. Nothing checks this: two ingests at once can publish a corrupt store
+while one exits 0, and the other two uses destroy the source and exit 0
+([docs/format.md](format.md#writing-and-durability-m1-m4-m8)).
+
+The writer refuses a timestamp over 48 bits and a raw message that is
 empty, over 65,535 bytes, or one `decode` would never return raw, changing nothing.

@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 9c103c9..dd16fd7 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -65,7 +65,7 @@ SCHEMA = "tick-store-check-proofs-2"
+ # What the content key leaves out, as git pathspecs: each fault's fingerprint holds what of it
+ # made the fault's verdict.
+ NOT_CODE = (":(exclude)results/check-proofs.json", ":(exclude)results/coverage.json",
+-            ":(exclude)*.md", ":(exclude)faults", ":(exclude)scripts/prove_checks.py")
++            ":(exclude)*.md", ":(exclude)scripts/prove_checks.py")
+ CHECK_FAILED = 1
+ FUZZ_ARGUMENTS = ("--fuzz-seconds", "45", "--fuzz-seed", "1", "--fresh-corpus")
+ 

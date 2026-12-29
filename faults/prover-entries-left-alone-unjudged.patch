@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..af7a45a 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4584,7 +4584,7 @@ def main(argv=None):
+     if kept and any(fault.id in LEFT_FOR_LAST for fault in chosen):
+         raise SystemExit("prove_checks: the last fault is added to a record by scripts/"
+                          "proof_shards.py last, which judges every other entry again")
+-    if fallen := fallen_entries(kept):
++    if (fallen := fallen_entries(kept)) and not args.only:
+         raise SystemExit("prove_checks: the record holds entries that do not stand at HEAD, and "
+                          "this run would leave them there. Prove them too, or give --record "
+                          "another file:\n" + "\n".join(f"{name}: {why}" for name, why in

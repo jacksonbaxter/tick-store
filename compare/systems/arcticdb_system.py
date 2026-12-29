@@ -106,6 +106,12 @@ class ArcticDBSystem(System):
         return {"context": "LMDB is not ArcticDB's highest-performance backend, by its own docs",
                 "class_a_flags": "marked in ArcticDB's docs as for throwaway data"}
 
+    # open() opens the LMDB environment and reads the library's config from it, and one symbol
+    # per security lists its symbols, all before the clock; lib.read then reads the version and
+    # index keys inside it. So part of the open is outside the cold clock, and its pages are
+    # resident when the clock starts.
+    open_inside_cold_clock = False
+
     def open(self):
         import arcticdb
         from arcticdb.options import LibraryOptions
@@ -152,7 +158,8 @@ class ArcticDBSystem(System):
                     write_options.segment_row_size, "library config in storage"),
             Setting("column_group_size", self.tuning["columns_per_segment"],
                     write_options.column_group_size, "library config in storage"),
-            Setting("LMDBStorage.ExtraFlags", flags, config("LMDBStorage.ExtraFlags") or 0,
+            # None is a key the engine does not have, never 0: an explicit 0 reads as 0.
+            Setting("LMDBStorage.ExtraFlags", flags, config("LMDBStorage.ExtraFlags"),
                     "ArcticDB's config, as the engine sees it"),
             Setting("VersionStore.NumCPUThreads", self.context.threads,
                     config("VersionStore.NumCPUThreads"), "ArcticDB's config"),
@@ -208,6 +215,24 @@ class ArcticDBSystem(System):
                 "python_seconds": built - started,
                 "python_note": "lib.write takes pandas and not Arrow, so the frame is built "
                                "first, with a Python str per text value"}
+
+    @classmethod
+    def write_times(cls, full_day):
+        if full_day:
+            seconds = ("reading each chunk of the day's export and building the pandas frame "
+                       "ArcticDB takes, then lib.write and lib.append, each storage key an LMDB "
+                       "commit; one symbol per security spreads the day by locate into bucket "
+                       "files first, then gives each bucket to write_batch")
+        else:
+            seconds = ("building the pandas frame lib.write takes from the Arrow table (one "
+                       "symbol per security: the stable sort by locate and a frame per locate), "
+                       "then lib.write (write_batch and list_symbols), each storage key an LMDB "
+                       "commit")
+        return {"seconds": seconds,
+                "engine_only_seconds": "the total less python_seconds, the reading, the frames "
+                                       "and the partitioning by locate: ArcticDB's write, "
+                                       "append, write_batch and list_symbols calls, and LMDB's "
+                                       "commits"}
 
     def stream_chunk_rows(self):
         """Whole segments, about STREAM_CHUNK_ROWS rows, and one segment where a segment is
@@ -540,16 +565,21 @@ class ArcticDBSystem(System):
         tool = self.library._nvs.library_tool()
         keys = tool.find_keys(arcticdb_ext.storage.KeyType.TABLE_DATA)
         codec = self._segment_codec(tool, keys, index)
-        checked = require_all_match([
+        settings = [
             Setting("largest segment rows <= rows_per_segment", True,
                     bool(rows_per <= self.tuning["rows_per_segment"]), "stored index"),
             Setting("largest segment columns <= columns_per_segment", True,
                     bool(columns_per <= self.tuning["columns_per_segment"]), "stored index"),
             Setting("LMDB map size", self.map_size_bytes, self._lmdb_map_size(),
                     "meta page of data.mdb"),
-            Setting("rows in the description", int(description.row_count),
-                    int(description.row_count), "lib.get_description"),
-        ])
+        ]
+        if self.rows_read is not None:
+            # The rows read back against the store's own count, as per security. With nothing
+            # read back first, as in compare/fullday.py, there is nothing to hold it to.
+            settings.append(Setting("rows in the description", self.rows_read,
+                                    int(description.row_count),
+                                    "lib.get_description against the rows read back"))
+        checked = require_all_match(settings)
         sizes = {key.name: {"compressed_bytes": size.bytes_compressed, "keys": size.count}
                  for key, size in self.library.admin_tools().get_sizes().items()}
         return {"checks_passed": len(checked), "segments": len(index), "data_keys": len(keys),

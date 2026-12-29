@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -556,6 +557,22 @@ TEST(CodecEval, KeepsOnlyTheFirstFewExamples) {
     EXPECT_EQ(failed.examples.size(), 3U);
 }
 
+// An example in a file-order column carries locate 0, as documented, whichever message's
+// locate happened to fill the block; here the block fills mid-stream on locate 5.
+TEST(CodecEval, AFileOrderExampleCarriesLocateZero) {
+    Bytes bytes;
+    itch::MwcbDeclineLevel message;
+    message.header = header(5, 100);
+    message.level_1 = itch::Price8{(std::uint64_t{1} << 60U) + 1};
+    append(bytes, message);
+    const auto result = evaluate_codecs(bytes, options_of(kBlock));
+    ASSERT_TRUE(result.has_value());
+    const CodecResult& failed = codec(column(*result, "mwcb_level"), "gorilla-xor-f64-integer");
+    ASSERT_EQ(failed.examples.size(), 1U);
+    EXPECT_EQ(failed.examples[0].index, 0U);
+    EXPECT_EQ(failed.examples[0].locate, 0U);
+}
+
 TEST(CodecEval, RefusesABlockSizeTheFormatCannotHold) {
     const Day day = small_day(1);
     EXPECT_FALSE(evaluate_codecs(day.bytes, options_of(0)).has_value());
@@ -839,6 +856,11 @@ TEST(CodecEval, AnalysisCountsTheBookAndTheDerivableFields) {
     EXPECT_EQ(tokens, 3U);
     EXPECT_EQ(a.add_heads.consecutive, 2U);
     EXPECT_EQ(a.creation_heads.values, 4U);
+    // Creations 100 B, 104 S, 103 S, then U's 110, which keeps 103's side, S: two of the
+    // three consecutive pairs are on one side. A U carries no side of its own.
+    EXPECT_EQ(a.creation_heads.consecutive, 3U);
+    EXPECT_EQ(a.creation_heads.consecutive_side_pairs, 3U);
+    EXPECT_EQ(a.creation_heads.consecutive_same_side, 2U);
     // Plain deltas 104 - 100 = 4 and 103 - 104 = -1.
     EXPECT_EQ(a.add_heads.small_deltas[16 + 4], 1U);
     EXPECT_EQ(a.add_heads.small_deltas[16 - 1], 1U);
@@ -858,6 +880,43 @@ TEST(CodecEval, AnalysisCountsTheBookAndTheDerivableFields) {
     EXPECT_EQ(a.stock_mismatches[10], 0U);
     EXPECT_EQ(a.stock_mismatches[11], 1U);
     EXPECT_EQ(a.stock_mismatches[17], 1U);
+}
+
+// A U whose original is not on the book has no known side, so its steps are left out of
+// the side counts, and so are the steps of a U that replaces it in turn.
+TEST(CodecEval, AReplaceOfAnOrderNotOnTheBookHasNoSide) {
+    Bytes bytes;
+    itch::AddOrder add;
+    add.header = header(7, 100);
+    add.order_reference_number = 100;
+    add.buy_sell_indicator = std::byte{'S'};
+    add.shares = 10;
+    add.price = itch::Price4{1'000};
+    append(bytes, add);
+    const auto replace = [&](std::uint64_t original, std::uint64_t replacement) {
+        itch::OrderReplace message;
+        message.header = header(7, 200);
+        message.original_order_reference_number = original;
+        message.new_order_reference_number = replacement;
+        message.shares = 10;
+        message.price = itch::Price4{1'000};
+        append(bytes, message);
+    };
+    replace(100, 101);  // keeps S
+    replace(500, 102);  // 500 was never added: no side
+    replace(102, 103);  // 102's side is still unknown
+    const auto result = evaluate_codecs(bytes, options_of(kBlock));
+    ASSERT_TRUE(result.has_value()) << result.error();
+    const HeadModes& heads = result->analysis.creation_heads;
+    EXPECT_EQ(heads.values, 4U);
+    EXPECT_EQ(heads.consecutive, 3U);
+    EXPECT_EQ(heads.consecutive_side_pairs, 1U);
+    EXPECT_EQ(heads.consecutive_same_side, 1U);
+    // Each value extends head 0: 100 the empty head, which no value has reached and so has
+    // no side (review RD-2); 101 against 100's, both with sides; 102 and 103 have none.
+    EXPECT_EQ(heads.head_steps, 4U);
+    EXPECT_EQ(heads.side_steps, 1U);
+    EXPECT_EQ(heads.same_side, 1U);
 }
 
 // More messages than the recency ranks have use times, so they renumber several times,
@@ -991,6 +1050,39 @@ TEST(CodecEvalCli, WritesJsonWithNoPathsAndExitsZero) {
     EXPECT_TRUE(output.out.contains("timestamp"));
 }
 
+// A per-locate column's bits leave out the locate sequence that rebuilds file order, so its
+// verdict against a target has to say so where it stands, not only in the top-level note.
+TEST(CodecEvalCli, APerLocateVerdictSaysItLeavesOutThePermutation) {
+    const test::ScratchDir dir;
+    test::write_file(dir / "day", small_day(310'000'000'000).bytes);
+    const std::string source = (dir / "day").string();
+    const std::string out = (dir / "eval.json").string();
+    const std::vector<std::string_view> arguments{source, out, "--day", "D1", "--block-values",
+                                                  "2"};
+    CliOutput output;
+    ASSERT_EQ(run_codec_eval_cli(arguments, kProvenance, output), kExitPass) << output.err;
+    const std::string text = read_text(out);
+    // One column's object: from its name to the next column's.
+    const auto column_text = [&](std::string_view name) {
+        const std::string key = std::format(R"("name": "{}",)", name);
+        const std::size_t from = text.find(key);
+        EXPECT_NE(from, std::string::npos) << name;
+        const std::size_t to = text.find(R"("name": ")", from + key.size());
+        return text.substr(from, to == std::string::npos ? std::string::npos : to - from);
+    };
+    for (const std::string_view name : {"timestamp_per_locate", "add_price_per_locate",
+                                        "add_price_per_locate_side"}) {
+        const std::string column = column_text(name);
+        EXPECT_TRUE(column.contains(R"("met": )")) << name;
+        EXPECT_TRUE(column.contains(R"("excludes_permutation": true)")) << name;
+    }
+    for (const std::string_view name : {"timestamp", "add_price"}) {
+        const std::string column = column_text(name);
+        EXPECT_TRUE(column.contains(R"("met": )")) << name;
+        EXPECT_TRUE(column.contains(R"("excludes_permutation": false)")) << name;
+    }
+}
+
 TEST(CodecEvalCli, ExitsOneWhenAValueDoesNotComeBack) {
     const test::ScratchDir dir;
     test::write_file(dir / "day", small_day((std::uint64_t{1} << 60U) + 1).bytes);
@@ -1004,6 +1096,21 @@ TEST(CodecEvalCli, ExitsOneWhenAValueDoesNotComeBack) {
     EXPECT_TRUE(text.contains(R"("representation_failures": 1)"));
     EXPECT_TRUE(text.contains(R"("value": 1152921504606846977)"));
     EXPECT_TRUE(output.out.contains("NOT EXACT"));
+}
+
+// The CLI writes the evaluation's error as it is: a column that does not exist is not a
+// source that did not decode (as review RD-3 found in tick_reference_eval).
+TEST(CodecEvalCli, TheCommandLineSaysWhatFailed) {
+    const test::ScratchDir dir;
+    test::write_file(dir / "day", small_day(1).bytes);
+    const std::string source = (dir / "day").string();
+    const std::string out = (dir / "eval.json").string();
+    const std::vector<std::string_view> arguments{source, out, "--day", "D", "--columns", "bogus"};
+    CliOutput output;
+    EXPECT_EQ(run_codec_eval_cli(arguments, kProvenance, output), kExitUsageOrIo);
+    EXPECT_TRUE(output.err.contains("no column is named bogus")) << output.err;
+    EXPECT_FALSE(output.err.contains("did not decode")) << output.err;
+    EXPECT_FALSE(std::filesystem::exists(dir / "eval.json"));
 }
 
 TEST(CodecEvalCli, FailsWithExitTwo) {
@@ -1028,6 +1135,21 @@ TEST(CodecEvalCli, FailsWithExitTwo) {
     EXPECT_EQ(run({source, out, "--day", "D", "--columns", ""}), kExitUsageOrIo);
     EXPECT_EQ(run({source, out, "--day", "D", "--columns", "add_ref,"}), kExitUsageOrIo);
     EXPECT_EQ(run({source, out, "--day", "D", "--columns", "no_such_column"}), kExitUsageOrIo);
+    // A flag given twice is refused, never "the last one wins".
+    EXPECT_EQ(run({source, out, "--day", "D", "--day", "E"}), kExitUsageOrIo);
+    EXPECT_EQ(run({source, out, "--day", "D", "--block-values", "2", "--block-values", "4"}),
+              kExitUsageOrIo);
+    EXPECT_EQ(run({source, out, "--day", "D", "--columns", "add_ref", "--columns", "timestamp"}),
+              kExitUsageOrIo);
+    {
+        // An absent source, so a regression costs a refused open, not the exhaustive proof;
+        // the message tells a usage refusal from that.
+        CliOutput refused;
+        const std::vector<std::string_view> twice{absent, out, "--day", "D", "--prove-all-price4",
+                                                  "--prove-all-price4"};
+        EXPECT_EQ(run_codec_eval_cli(twice, kProvenance, refused), kExitUsageOrIo);
+        EXPECT_TRUE(refused.err.contains("usage")) << refused.err;
+    }
     EXPECT_EQ(run({absent, out, "--day", "D"}), kExitUsageOrIo);
     EXPECT_EQ(run({source, no_dir, "--day", "D"}), kExitUsageOrIo);
     EXPECT_EQ(run({source, out, "--day", "D"}), kExitPass);

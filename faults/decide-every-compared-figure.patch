@@ -1,0 +1,12 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -1507,7 +1507,7 @@
+         def tainted(read, path=path, document=document):
+             return bool(swapped_reads([read], document) or
+                         disturbed(entries, root, path, [read]))
+-        deciding = deciding_reads(row, spec, label, document, tainted)
++        deciding = reads
+         found = disturbed(entries, root, path, deciding)
+         if found:
+             notes["disturbed"] = found

@@ -1,0 +1,12 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -894,7 +894,7 @@ def lowest_parts(row, document, mark=None):
+             names = " / ".join("median" if field == "median_us" else
+                                tail if field in TAIL_FIELDS else field
+                                for field in spec["fields"])
+-            note = faster_variants(spec, document, query, kind, ours, row, mark) if met else ""
++            note = ""
+             parts.append((f"{query} {kind}", f"{values} against {others} ({names}){note}", met))
+     return parts
+ 

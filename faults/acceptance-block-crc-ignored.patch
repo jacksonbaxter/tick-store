@@ -1,0 +1,13 @@
+diff --git a/src/store/container.cpp b/src/store/container.cpp
+index aefe859..09c78f3 100644
+--- a/src/store/container.cpp
++++ b/src/store/container.cpp
+@@ -493,7 +493,7 @@ std::expected<BlockView, StoreError> ContainerParser::block_with(std::uint64_t i
+     }
+     if (checksums == Checksums::verify) {
+         const std::uint32_t computed = block_crc(info->codec, *payload);
+-        if (computed != info->crc) {
++        if (computed == 0 && info->crc != 0) {
+             return std::unexpected(fail(StoreErrorKind::bad_checksum, "block",
+                                         info->payload_offset, info->crc, computed));
+         }

@@ -144,9 +144,9 @@ field; both linux-relevant files recomputed here and match. The release body has
   1. Accept the advisory warnings, record them in the run log, and keep the benchmark table to PARTITION BY DAY on sampled days, ingesting in timestamp order.
   2. `vm.max_map_count` cannot be changed without root. Nothing to work around unless the mapping count nears it; monitor with `wc -l /proc/$PID/maps` during ingest and query.
   3. Hard nofile cannot be raised without root, but the JVM raises soft to hard itself. A hard limit above 65536 also silences the warning.
-  4. Keep QuestDB's root under ~/quant-projects with `-d`; default on Linux is `$HOME/.questdb` (questdb.sh line 81).
+  4. Keep QuestDB's root under the project folder with `-d`; default on Linux is `$HOME/.questdb` (questdb.sh line 81).
 
-### uv under ~/quant-projects only
+### uv under the project folder only
 
 - Binary: uv `0.13.6`, published 2026-10-27. `uv-x86_64-unknown-linux-gnu.tar.gz`, 16,799,024 bytes, sha256 `f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645`.
   Also `sha256.sum` asset. https://github.com/astral-sh/uv/releases/tag/0.13.6 (dh-docs/uv-latest.json). manylinux_2_17 per dh-docs/uv-platforms.md.
@@ -174,8 +174,8 @@ field; both linux-relevant files recomputed here and match. The release body has
 Install commands to run later (not run):
 
 ```bash
-# All paths under ~/quant-projects. Assumes bash.
-export QP=$HOME/quant-projects
+# All paths under the project folder, QP. Assumes bash.
+export QP=/path/to/project
 export UV_CACHE_DIR=$QP/cache/uv UV_PYTHON_INSTALL_DIR=$QP/python UV_PYTHON_BIN_DIR=$QP/python/bin \
        UV_PYTHON_CACHE_DIR=$QP/cache/uv-python UV_TOOL_DIR=$QP/uv-tools UV_TOOL_BIN_DIR=$QP/uv-tools/bin \
        UV_NO_MODIFY_PATH=1 XDG_CACHE_HOME=$QP/cache/xdg XDG_DATA_HOME=$QP/cache/xdg-data TMPDIR=$QP/tmp
@@ -538,9 +538,9 @@ grep . /sys/devices/system/cpu/cpu*/topology/core_cpus_list
 cat /proc/sys/vm/max_map_count; ulimit -Sn; ulimit -Hn
 # Cold cache tools and filesystem (Q3, Q4)
 command -v perf fincore taskset
-findmnt -no FSTYPE,OPTIONS -T ~/quant-projects
+findmnt -no FSTYPE,OPTIONS -T "$QP"
 lsblk -d -o NAME,MODEL,ROTA,TRAN
-df -h ~/quant-projects
+df -h "$QP"
 # Timing (Q5)
 cat /proc/sys/kernel/perf_event_paranoid
 cat /sys/devices/system/cpu/cpu0/cpufreq/{scaling_driver,scaling_governor,cpuinfo_max_freq}
@@ -551,7 +551,7 @@ free -b; grep -E 'MemAvailable|^Cached' /proc/meminfo
 cat /proc/self/cgroup; systemctl --user is-system-running
 ```
 
-Behaviour checks, in the venv and install tree under ~/quant-projects:
+Behaviour checks, in the venv and install tree under the project folder:
 
 - SIGILL smoke test: `python -c "import pyarrow, pyarrow.parquet, arcticdb; print(pyarrow.__version__, arcticdb.__version__)"`, then run one LMDB write/read.
 - QuestDB start: grep the rolling log for `linux-x86-64 \[`, `fs.file-max checked` and `vm.max_map_count checked` to confirm which SIMD tier it chose and whether limit warnings appear. (Corrected on the host: the original pattern matched only `max_map`.)

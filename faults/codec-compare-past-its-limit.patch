@@ -1,0 +1,12 @@
+diff --git a/fuzz/codec_oracles.hpp b/fuzz/codec_oracles.hpp
+--- a/fuzz/codec_oracles.hpp
++++ b/fuzz/codec_oracles.hpp
+@@ -598,7 +598,7 @@
+             if (after <= bounds.single_decoded_values) {
+                 ++oracle_counts::counts.blocks;
+             }
+-            if (after <= bounds.compared_values) {
++            if (after <= bounds.compared_values + kMaxBlockValues) {  // Planted: one maximal block further.
+                 if (const char* failure = compare_block(codec, rest, scratch, taken, count)) {
+                     return failure;
+                 }

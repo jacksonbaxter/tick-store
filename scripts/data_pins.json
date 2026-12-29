@@ -42,5 +42,8 @@
       "sha256": "6ef692fc1f1478614aace94dfa50cdcdad4cfa835dc5b228cfd25339bd0fdb0a",
       "decodes_cleanly": true
     }
+  },
+  "replaced_comparison_files": {
+    "Linux-12302019-full-67ae574f5666.json": "e8d447073c29d83c2341357df8ca01fa9afaa50d4f235590d5506e0d10a41a25"
   }
 }

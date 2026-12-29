@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..10da8f5 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4414,7 +4414,7 @@ def prove(fault, raw_root, narrowed_to=None, may_narrow=False, test_jobs=1):
+         "in_clean_log": None,
+         "verdict": "NOT RUN",
+     }
+-    if narrowed_to and not may_narrow:
++    if narrowed_to and may_narrow is None:
+         entry["verdict"] = "WHOLE STEP NOT CLEAN"
+         return entry
+     clean_tree()

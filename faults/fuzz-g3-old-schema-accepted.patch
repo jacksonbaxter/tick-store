@@ -1,0 +1,12 @@
+diff --git a/scripts/check_fuzz.py b/scripts/check_fuzz.py
+--- a/scripts/check_fuzz.py
++++ b/scripts/check_fuzz.py
+@@ -133,7 +133,7 @@
+     for field in HEADER_FIELDS:
+         if field not in header:
+             problems.append(f"header: missing field '{field}'")
+-    if header.get("schema") != SCHEMA:
++    if header.get("schema") not in (SCHEMA, "tick-store-fuzz-1"):
+         problems.append(f"header.schema: expected {SCHEMA}")
+     if header.get("gate") != "G-3":
+         problems.append("header.gate: this file judges G-3")

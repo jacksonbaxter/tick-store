@@ -7,8 +7,6 @@
 #include "tick_store/harness/roundtrip_cli.hpp"
 
 #include <cstddef>
-#include <cstdio>
-#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,12 +21,11 @@ int main(int argc, char** argv) {
         std::string{build.compiler_id} + " " + std::string{build.compiler_version};
     const tick_store::harness::EvalProvenance provenance{.commit = build.commit,
                                                          .tree_dirty = build.tree_dirty,
+                                                         .commit_source = build.commit_source,
                                                          .compiler = compiler,
                                                          .build_type = build.build_type,
                                                          .sanitizers = build.sanitizers};
     tick_store::harness::CliOutput output;
     const int code = tick_store::harness::run_reference_eval_cli(arguments, provenance, output);
-    std::print(stdout, "{}", output.out);
-    std::print(stderr, "{}", output.err);
-    return code;
+    return tick_store::harness::write_cli_output(output, code);
 }

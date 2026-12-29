@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..73c0f82 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4117,7 +4117,7 @@ def fallen_entries(entries):
+             fallen[name] = "it is listed no longer"
+         elif entry.get("fingerprint") != fingerprint(by_id[name]):
+             fallen[name] = "the fault, or what it edits, changed since"
+-        elif changed[entry.get("commit")]:
++        elif not entry.get("commit"):
+             fallen[name] = f"made at {entry.get('commit')}, {changed[entry.get('commit')]}"
+     return fallen
+ 

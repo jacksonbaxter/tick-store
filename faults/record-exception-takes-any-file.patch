@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..9eb4167 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4087,7 +4087,7 @@ def changed_beside_the_record(commit):
+         return f"{commit!r} is no commit id"
+     try:
+         changed = git_in(REPO_ROOT, "diff", "--no-renames", "--name-only", commit, "HEAD", "--")
+-        if other := sorted(set(changed.splitlines()) - RECORD_FILES):
++        if other := sorted(set(changed.splitlines()) - RECORD_FILES - {name for name in changed.splitlines() if name.startswith("faults/")}):
+             return f"changed since: {', '.join(other)}"
+         then, now = (without_proofs_paragraph(committed_text(at, "README.md"))
+                      for at in (commit, "HEAD"))

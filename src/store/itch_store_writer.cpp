@@ -155,25 +155,41 @@ std::expected<void, ItchStoreError> ItchStoreWriter::write_segment() {
 }
 
 std::expected<void, ItchStoreError> ItchStoreWriter::append(const itch::Message& message) {
+    if (failed_.has_value()) {
+        return std::unexpected(*failed_);
+    }
     if (finished_) {
         ItchStoreError error;
         error.kind = ItchStoreErrorKind::invalid_argument;
         error.field = "append after finish";
         return std::unexpected(error);
     }
-    if (auto added = builder_.add(message, symbols_); !added.has_value()) {
+    if (auto added = builder_.add(message, *symbols_); !added.has_value()) {
         ItchStoreError error = added.error();
         error.record = records_;
         return std::unexpected(error);
     }
     ++records_;
     if (builder_.records() == options_.segment_records) {
-        return write_segment();
+        return latch(write_segment());
     }
     return {};
 }
 
+std::expected<void, ItchStoreError> ItchStoreWriter::latch(
+    std::expected<void, ItchStoreError> result) {
+    if (!result.has_value()) {
+        failed_ = result.error();
+        // Unlinks the partial file now rather than when the writer goes.
+        file_.reset();
+    }
+    return result;
+}
+
 std::expected<void, ItchStoreError> ItchStoreWriter::finish(std::span<const std::byte> tail) {
+    if (failed_.has_value()) {
+        return std::unexpected(*failed_);
+    }
     if (finished_) {
         ItchStoreError error;
         error.kind = ItchStoreErrorKind::invalid_argument;
@@ -181,6 +197,10 @@ std::expected<void, ItchStoreError> ItchStoreWriter::finish(std::span<const std:
         return std::unexpected(error);
     }
     finished_ = true;
+    return latch(write_last(tail));
+}
+
+std::expected<void, ItchStoreError> ItchStoreWriter::write_last(std::span<const std::byte> tail) {
     if (builder_.records() > 0) {
         if (auto written = write_segment(); !written.has_value()) {
             return written;
@@ -192,7 +212,7 @@ std::expected<void, ItchStoreError> ItchStoreWriter::finish(std::span<const std:
     if (auto added = add_section(kStoreSection, encode_store_header(header)); !added) {
         return added;
     }
-    if (auto added = add_section(kSymbolsSection, symbols_.encode()); !added) {
+    if (auto added = add_section(kSymbolsSection, symbols_->encode()); !added) {
         return added;
     }
     if (auto added = add_section(kTailSection, tail); !added) {
@@ -210,7 +230,7 @@ std::expected<void, ItchStoreError> ItchStoreWriter::finish(std::span<const std:
 }
 
 std::vector<std::byte> ItchStoreWriter::take_bytes() {
-    if (file_.has_value() || !finished_) {
+    if (file_.has_value() || !finished_ || failed_.has_value()) {
         return {};
     }
     return std::move(memory_);

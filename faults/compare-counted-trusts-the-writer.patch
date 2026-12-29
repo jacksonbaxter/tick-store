@@ -1,0 +1,14 @@
+diff --git a/scripts/render_results.py b/scripts/render_results.py
+--- a/scripts/render_results.py
++++ b/scripts/render_results.py
+@@ -1403,9 +1403,7 @@
+     if part[2] is True and NOT_ALIKE in part[0]:
+         return NotCounted([])
+     change = notes_of(part).get("change")
+-    if not change:
+-        return part[2]
+-    return min((change["new"], change["old"]), key=standing)
++    return part[2]
+ 
+ 
+ def is_comparison(row):

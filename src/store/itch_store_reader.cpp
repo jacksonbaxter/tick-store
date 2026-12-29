@@ -32,9 +32,11 @@ namespace {
     return std::unexpected(error);
 }
 
+// Where `part`, a span the parser took from `file`, starts in it. An empty part still has
+// its place: an empty block metadata is where its entry says it is.
 [[nodiscard]] std::uint64_t offset_in(std::span<const std::byte> file,
                                       std::span<const std::byte> part) noexcept {
-    return part.empty() ? 0 : static_cast<std::uint64_t>(part.data() - file.data());
+    return part.data() == nullptr ? 0 : static_cast<std::uint64_t>(part.data() - file.data());
 }
 
 constexpr std::size_t kStoreSections = 3;
@@ -62,7 +64,7 @@ std::expected<ItchStoreReader, ItchStoreError> ItchStoreReader::build(
     ReadOptions options) {
     auto parser = ContainerParser::open(file, options);
     if (!parser.has_value()) {
-        return container_failure("container", parser.error());
+        return container_failure("structure", parser.error());
     }
     ItchStoreReader reader{std::move(mapping), file, std::move(*parser)};
     if (auto read = reader.read_sections(); !read.has_value()) {
@@ -173,8 +175,9 @@ std::expected<void, ItchStoreError> ItchStoreReader::read_directory() {
                 return refuse("segment index", kMetaSegmentOffset, segment, metadata->segment);
             }
             if (segment >= header_.segment_count) {
-                return refuse("segment index", kMetaSegmentOffset, header_.segment_count - 1,
-                              segment);
+                // The footer has at least segment + 1 segments.
+                return refuse("segment count", kMetaSegmentOffset, header_.segment_count,
+                              segment + 1);
             }
             const SegmentSummary& summary = *metadata->summary;
             if (summary.first_record != records) {
@@ -530,10 +533,15 @@ std::expected<void, ItchStoreError> SegmentReader::seek(const ItchStoreReader& r
                                                         std::uint64_t segment) {
     auto columns = reader.read_columns(segment);
     if (!columns.has_value()) {
+        assembler_.fail(columns.error());
         return std::unexpected(columns.error());
     }
-    return assembler_.load(segment, std::move(*columns), reader.segment(segment).summary,
-                           reader.symbols());
+    auto loaded = assembler_.load(segment, std::move(*columns), reader.segment(segment).summary,
+                                  reader.symbols());
+    if (!loaded.has_value()) {
+        assembler_.fail(loaded.error());
+    }
+    return loaded;
 }
 
 }  // namespace tick_store::store

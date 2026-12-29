@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..afd1ee2 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4581,7 +4581,7 @@ def main(argv=None):
+     kept = {name: entry for name, entry in entries.items() if name not in asked}
+     entries = {name: entry for name, entry in entries.items()
+                if name in kept or entry.get("fingerprint") == fingerprint(asked[name])}
+-    if kept and any(fault.id in LEFT_FOR_LAST for fault in chosen):
++    if len(kept) > 1 and any(fault.id in LEFT_FOR_LAST for fault in chosen):
+         raise SystemExit("prove_checks: the last fault is added to a record by scripts/"
+                          "proof_shards.py last, which judges every other entry again")
+     if fallen := fallen_entries(kept):

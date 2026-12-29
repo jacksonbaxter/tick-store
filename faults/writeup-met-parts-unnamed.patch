@@ -1,0 +1,12 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -1324,7 +1324,7 @@
+                      isinstance(render_results.counted(part), render_results.NotCounted))]
+     setup = " " if word == "met" or not beaten else \
+         f"; met on {render_results.and_list(beaten)} "
+-    after = f", and on {render_results.and_list(unbeaten)}" \
++    after = "" if True else f", and on {render_results.and_list(unbeaten)}" \
+         if word != "met" and beaten and unbeaten else ""
+     return word + "".join(f"{setup}{mark}{after}" if mark.startswith(render_results.SHORT_SETUP)
+                           else f"; {mark}" for mark in shown)

@@ -1,0 +1,13 @@
+diff --git a/scripts/prove_checks.py b/scripts/prove_checks.py
+index 055348f..04a4af0 100644
+--- a/scripts/prove_checks.py
++++ b/scripts/prove_checks.py
+@@ -4470,7 +4470,7 @@ def made_here(compiler, shard):
+     in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+     return {"commit": head_commit(),
+             "platform": f"{platform.system()} {platform.machine()}", "compiler": compiler,
+-            "ci_run": os.environ.get("GITHUB_RUN_ID") if in_ci else None, "shard": shard}
++            "ci_run": os.environ.get("GITHUB_RUN_ID"), "shard": shard}
+ 
+ 
+ def record_of(key, commit, entries, clean_runs):

@@ -1,0 +1,13 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+index 3bee7c3..ae430f4 100644
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -2785,8 +2785,6 @@ def main(argv=None):
+         print(f"render_writeup: {waiting_lines(rendered)[1]}", file=sys.stderr)
+         # What each waits on, with the reason where one is known: a commit the resolver
+         # refused waits on history with the resolver's own words.
+-        for name in sorted(rendered.waiting)[:8]:
+-            print(f"render_writeup: {name} {rendered.states[name]}", file=sys.stderr)
+         return EXIT_STALE
+     problem = final_problem(rendered)
+     if problem:

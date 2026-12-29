@@ -1,0 +1,12 @@
+diff --git a/scripts/g2_plan.py b/scripts/g2_plan.py
+--- a/scripts/g2_plan.py
++++ b/scripts/g2_plan.py
+@@ -109,7 +109,7 @@
+     parts = fixed + block_entries + section_entries + container["block_metadata_bytes"]
+     if parts != footer_bytes:
+         raise Refused(f"the footer's parts add to {parts} bytes, and it has {footer_bytes}")
+-    return flip_from(layout, footer_bytes // 2, footer_bytes)
++    return footer_bytes // 2, SEED
+ 
+ 
+ def plan(layout):

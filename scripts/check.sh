@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs every check of the project, one step at a time, then prints a summary table.
 #
-#     scripts/check.sh [--quick] [--fuzz-seconds N] [--log-dir DIR] [--only a,b,c]
+#     scripts/check.sh [--quick | --no-skips] [--fuzz-seconds N] [--log-dir DIR] [--only a,b,c]
+#     scripts/check.sh --fast [--log-dir DIR]
 #     scripts/check.sh --list
 #
 # The toolchain comes from the environment: CXX and CC, clang-tidy, llvm-cov and the rest
@@ -13,7 +14,14 @@
 # on a usage or toolchain error. A skipped step is reported as skipped and is not a pass.
 #
 # Options:
+#   --fast            the everyday check: FAST_STEPS below, from an optimised build of its own
+#                     in build/fast, on every processor. No step may skip, and it ends with a
+#                     list of what failed
 #   --quick           skip the sanitizers, fuzzing and coverage, and say so in the summary
+#   --no-skips        every step must run: one that would skip fails with its reason. CI
+#                     passes it, so a step it names cannot pass there by not running. It
+#                     works per step: tests a step skips inside it, as on a platform or with
+#                     no fetched sources, stay notes, the step passing with their count
 #   --fuzz-seconds N  each fuzz target's budget, 20 by default
 #   --fuzz-seed N     a fixed libFuzzer seed, for a repeatable run
 #   --fresh-corpus    drop the saved fuzz corpus first, so a run starts from the seeds
@@ -21,6 +29,8 @@
 #   --only a,b,c      run these steps, plus the build each one needs
 #   --test-regex RE   run only the ctest tests that match
 #   --tidy-files a,b  run clang-tidy on these repo-relative files only
+#   --py-files a,b    run only these of py-scripts' own test files, repo-relative; a file that
+#                     is not one of them fails the step. Its note in the summary names them
 #   --list            print the step names
 #
 # CHECK_CMAKE_ARGS holds extra arguments for each configure, ACTIONLINT a path to the
@@ -42,13 +52,24 @@ cd "$ROOT" || exit 2
 FUZZ_TARGETS="fuzz-columns fuzz-container fuzz-dictionary fuzz-gorilla-timestamps fuzz-gorilla-xor
 fuzz-itch-frame fuzz-itch-message fuzz-itch-query fuzz-itch-store fuzz-pfor fuzz-run-length
 fuzz-stream-vbyte fuzz-stub-store"
-ALL_STEPS="dev-build dev-test oracle asan-build asan-test tsan-build tsan-test clang-tidy
+ALL_STEPS="dev-build dev-test oracle acceptance asan-build asan-test tsan-build tsan-test clang-tidy
 fuzz-build $FUZZ_TARGETS coverage py-scripts py-compare check-results check-compare
-render-check actionlint hygiene"
+check-ties render-check writeup-check actionlint hygiene"
+# check-ties is left out, though it is quick: it fails while results/check-proofs.json, the record
+# of the listed faults' proof, is of other code than this, and so after any change to the code
+# until they are proven again. The full run and CI's records job run it. The sanitizers,
+# fuzzing, clang-tidy, coverage and the Python tests take too long for this mode.
+FAST_STEPS="dev-test,oracle,acceptance,check-results,check-compare,render-check,writeup-check,\
+actionlint,hygiene"
 JOBS=6
 TEST_TIMEOUT=900
 
+# Where the dev steps build and find the programs. --fast has a folder of its own, so going back
+# and forth between it and a full run rebuilds nothing.
+DEV_BUILD=build/dev
+FAST=0
 QUICK=0
+NO_SKIPS=0
 FUZZ_SECONDS=20
 FUZZ_SEED=
 FRESH_CORPUS=0
@@ -56,6 +77,7 @@ LOG_DIR=${CHECK_LOG_DIR:-$ROOT/build/check}
 ONLY=
 TEST_REGEX=
 TIDY_FILES=
+PY_FILES=
 
 usage() {
     sed -n '2,/^# actionlint binary/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
@@ -69,7 +91,9 @@ value_of() {
 
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --fast) FAST=1 ;;
         --quick) QUICK=1 ;;
+        --no-skips) NO_SKIPS=1 ;;
         --fresh-corpus) FRESH_CORPUS=1 ;;
         --fuzz-seconds) FUZZ_SECONDS=$(value_of "$@") || exit 2; shift ;;
         --fuzz-seed) FUZZ_SEED=$(value_of "$@") || exit 2; shift ;;
@@ -77,12 +101,30 @@ while [[ $# -gt 0 ]]; do
         --only) ONLY=$(value_of "$@") || exit 2; shift ;;
         --test-regex) TEST_REGEX=$(value_of "$@") || exit 2; shift ;;
         --tidy-files) TIDY_FILES=$(value_of "$@") || exit 2; shift ;;
+        --py-files) PY_FILES=$(value_of "$@") || exit 2; shift ;;
         --list) printf '%s\n' $ALL_STEPS; exit 0 ;;
         -h|--help) usage ;;
         *) echo "check.sh: unknown argument: $1" >&2; usage ;;
     esac
     shift
 done
+
+if [[ $QUICK -eq 1 && $NO_SKIPS -eq 1 ]]; then
+    echo "check.sh: --no-skips and --quick contradict each other: --quick skips steps" >&2
+    exit 2
+fi
+
+if [[ $FAST -eq 1 ]]; then
+    if [[ $QUICK -eq 1 || -n $ONLY$TEST_REGEX$PY_FILES ]]; then
+        echo "check.sh: --fast picks its own steps and runs all their tests, so it takes no" \
+             "--quick, --only, --test-regex or --py-files" >&2
+        exit 2
+    fi
+    ONLY=$FAST_STEPS
+    NO_SKIPS=1
+    DEV_BUILD=build/fast
+    JOBS=$(getconf _NPROCESSORS_ONLN)
+fi
 
 if ! [[ $FUZZ_SECONDS =~ ^[1-9][0-9]*$ ]]; then
     echo "check.sh: --fuzz-seconds needs a positive whole number, not '$FUZZ_SECONDS'" >&2
@@ -114,10 +156,18 @@ require_tools() {
 }
 require_tools
 
+# Git exports GIT_DIR and its kin to hooks and to `git rebase --exec`. Inherited, they would
+# turn every step's git calls, the script tests' `git init`, commits and clones of their own
+# scratch repositories among them, on the caller's repository. They go before any step: git's
+# own list of a repository's variables, and GIT_NAMESPACE, which that list leaves out. Each
+# step's git then finds this tree from ROOT, a linked worktree's or a clone's alike.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars) GIT_NAMESPACE
+
 # Steps a step cannot run without. A step blocked this way is a failure, not a skip.
 needs() {
     case $1 in
-        dev-test|oracle) echo dev-build ;;
+        dev-test|oracle|acceptance) echo dev-build ;;
         asan-test) echo asan-build ;;
         tsan-test) echo tsan-build ;;
         fuzz-build) ;;
@@ -160,20 +210,18 @@ STEPS=$(selected_steps) || exit 2
 
 mkdir -p "$LOG_DIR" "$ROOT/build/tmp" || exit 2
 LOG_DIR=$(cd "$LOG_DIR" && pwd -P) || exit 2
+# One run at a time in a log folder: a second would empty the first one's summary. The lock is on
+# this shell's open file, which no step gets, so it goes when the run ends, however it ends.
+exec 9>"$LOG_DIR/.lock" || exit 2
+if ! python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+    echo "check.sh: another run is using $LOG_DIR. Wait for it, or pass --log-dir." >&2
+    exit 2
+fi
 rm -f "$LOG_DIR"/*.log "$LOG_DIR/summary.tsv"
 # Every tool that wants a scratch file gets it inside the gitignored build folder.
 export TMPDIR=$ROOT/build/tmp
 export TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
-# LeakSanitizer comes with ASan, on by default on Linux and off on macOS, where a leaking test
-# or fuzz target passed. It is asked for on both. libFuzzer checks each input for a leak
-# itself; its check at exit stays off on macOS, where it reports libFuzzer's own RSS thread,
-# which is never freed. Options set in ASAN_OPTIONS come after these, so they win.
-if [[ $(uname -s) == Darwin ]]; then
-    FUZZ_LEAKS=detect_leaks=1:leak_check_at_exit=0
-else
-    FUZZ_LEAKS=detect_leaks=1
-fi
 
 SUMMARY=$LOG_DIR/summary.tsv
 : >"$SUMMARY"
@@ -206,7 +254,10 @@ run_step() {
     start=$SECONDS
     "step_${name//-/_}" "$log" >"$log" 2>&1
     code=$?
-    if [[ -n $SKIP_REASON ]]; then
+    if [[ -n $SKIP_REASON && $NO_SKIPS -eq 1 ]]; then
+        echo "--no-skips: $SKIP_REASON" >>"$log"
+        record "$name" FAIL 1 $((SECONDS - start)) "--no-skips: $SKIP_REASON"
+    elif [[ -n $SKIP_REASON ]]; then
         record "$name" SKIP - $((SECONDS - start)) "$SKIP_REASON"
     elif [[ $code -eq 0 ]]; then
         record "$name" PASS 0 $((SECONDS - start)) "$NOTE"
@@ -220,17 +271,27 @@ build_preset() {
 }
 
 # ctest exits 0 when it finds no tests at all, unless told otherwise, and a skipped test
-# counts as passed in its percentage. So nothing is ever taken from that line alone.
+# counts as passed in its percentage. So nothing is ever taken from that line alone. A third
+# argument is a ctest -E pattern of tests the step leaves out, which its summary names.
 test_preset() {
-    local preset=$1 log=$2 code skipped total
+    local preset=$1 log=$2 exclude=${3:-} code skipped total
     local args=(--preset "$preset" --no-tests=error --timeout "$TEST_TIMEOUT")
+    if [[ $FAST -eq 1 ]]; then
+        args=(--test-dir "$DEV_BUILD" --output-on-failure --parallel "$JOBS" "${args[@]:2}")
+    fi
     [[ -z $TEST_REGEX ]] || args+=(-R "$TEST_REGEX")
+    [[ -z $exclude ]] || args+=(-E "$exclude")
     ctest "${args[@]}"
     code=$?
     total=$(sed -n 's/.*tests passed, [0-9]* tests failed out of \([0-9]*\).*/\1/p' "$log")
     [[ -n $total ]] || total=$(sed -n 's/.*tests passed out of \([0-9]*\).*/\1/p' "$log")
     skipped=$(grep -c '(Skipped)' "$log")
+    if [[ $? -gt 1 ]]; then
+        echo "grep failed, so how many tests were skipped is not known"
+        return 1
+    fi
     NOTE="${total:-no} tests"
+    [[ -z $exclude ]] || NOTE="$NOTE, leaving out -E '$exclude'"
     if [[ $skipped -gt 0 ]]; then
         NOTE="$NOTE, $skipped SKIPPED: $(sed -n 's/.* - \(.*\) (Skipped).*/\1/p' "$log" |
             paste -sd, -)"
@@ -238,18 +299,51 @@ test_preset() {
     return "$code"
 }
 
-step_dev_build() { build_preset dev; }
+# --fast optimises, so that the tests run sooner than in the dev preset's Debug build.
+# The programs are linked anew each time, so that one the build no longer makes is missing from
+# the steps that run it, where an old copy would pass them.
+step_dev_build() {
+    rm -f "$DEV_BUILD"/tools/tick_*
+    if [[ $FAST -eq 1 ]]; then
+        cmake --preset dev -B "$DEV_BUILD" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            ${CHECK_CMAKE_ARGS:-} && cmake --build "$DEV_BUILD" --parallel "$JOBS"
+    else
+        build_preset dev
+    fi
+}
 step_dev_test() { test_preset dev "$1"; }
 step_asan_build() { build_preset asan-ubsan; }
+# LeakSanitizer comes with ASan and is off by default on macOS, where a leaking test passed.
 step_asan_test() {
     local -x ASAN_OPTIONS=detect_leaks=1${ASAN_OPTIONS:+:$ASAN_OPTIONS}
     test_preset asan-ubsan "$1"
 }
 step_tsan_build() { build_preset tsan; }
-step_tsan_test() { test_preset tsan "$1"; }
+# The tsan step leaves out the fixed grid (Grid/OracleGrid), the named seeds' tests
+# (FuzzRegression/BoundSeeds) and their scalar-capped parts, and scripts/coverage.sh leaves out
+# the first two: they are single-threaded re-runs of the fuzz oracles on fixed inputs, run in
+# full by the unit and asan-ubsan steps on each host, and they took these two jobs from under
+# 20 minutes to over 55 (fuzz/README.md, "Bounds").
+TSAN_LEAVES_OUT='^(Grid/OracleGrid\.|FuzzRegression/BoundSeeds\.|simd_capped_to_scalar_bound_seed)'
+step_tsan_test() { test_preset tsan "$1" "$TSAN_LEAVES_OUT"; }
 
 step_oracle() {
-    python3 -I scripts/check_oracle.py build/dev/tools/tick_roundtrip
+    python3 -I scripts/check_oracle.py "$DEV_BUILD/tools/tick_roundtrip"
+}
+
+# What the store must do, seen from outside: generated days through the built programs. These
+# tests need nothing a host may lack, so a skipped one, or one expected to fail, fails the step.
+step_acceptance() {
+    TICK_STORE_TOOLS=$DEV_BUILD/tools run_unittests "$1" python3 tests/acceptance/test_*.py ||
+        return 1
+    # -q, since GNU grep refuses to print into the file it reads. It exits 1 if it found nothing,
+    # and above 1 if it could not look.
+    grep -q '^OK (' "$1"
+    case $? in
+        0) echo "an acceptance test was skipped or is expected to fail"; return 1 ;;
+        1) return 0 ;;
+        *) echo "grep failed, so whether a test was skipped is not known"; return 1 ;;
+    esac
 }
 
 # The sources this host does not compile, which clang-tidy therefore cannot see: those of
@@ -282,7 +376,7 @@ tracked_sources() {
     if [[ $(git rev-parse --show-toplevel 2>/dev/null) == "$ROOT" ]]; then
         git ls-files 'src/*.cpp' 'tests/*.cpp' 'fuzz/*.cpp' 'tools/*.cpp' 'bench/*.cpp'
     elif exported_tree; then
-        find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort
+        (set -o pipefail; find src tests fuzz tools bench -type f -name '*.cpp' | LC_ALL=C sort)
     else
         echo "neither a git work tree nor an exported tree with a COMMIT file, so no sources"
         return 1
@@ -338,23 +432,52 @@ step_clang_tidy() {
 
 step_fuzz_build() { build_preset fuzz; }
 
-# Flags and their reasons are in fuzz/README.md. libFuzzer exits 0 after no runs at all if
-# it is handed nothing to do, so the run count from its final stats has to be above zero.
+# How each fuzz target is launched, its flags, ASan options and folders, is fuzz/launch.txt's,
+# which the 30-minute G-3 runs read too; fuzz/README.md gives the reasons. LeakSanitizer is
+# asked for on macOS there too, where ASan leaves it off, so a leaking test or fuzz target
+# fails on both. Options set in ASAN_OPTIONS come after the file's, so they win.
+LAUNCH=fuzz/launch.txt
+
+# The words after the first line of fuzz/launch.txt that starts with these words.
+launch_of() {
+    awk -v kind="$1" -v name="${2:-}" '
+        $1 == kind && (name == "" || $2 == name) {
+            line = $0
+            sub(/^[^ ]+ +/, "", line)
+            if (name != "") sub(/^[^ ]+ +/, "", line)
+            print line
+            found = 1
+            exit
+        }
+        END { exit !found }' "$LAUNCH"
+}
+
+# libFuzzer exits 0 after no runs at all if it is handed nothing to do, so the run count from
+# its final stats has to be above zero.
 run_fuzzer() {
-    local log=$1 target=$2 corpus=$3 seeds=build/fuzz/fuzz-seeds/$4 max_len=$5
-    local corpus_dir=build/fuzz/corpus/$corpus code runs
+    local log=$1 target=$2 row flags asan system corpus seeds max_len corpus_dir code runs
+    system=Linux
+    [[ $(uname -s) != Darwin ]] || system=Darwin
+    if ! row=$(launch_of target "$target") || ! flags=$(launch_of flags) ||
+            ! asan=$(launch_of asan_options "$system"); then
+        echo "$LAUNCH has no target row for $target, no flags row or no asan_options $system"
+        return 1
+    fi
+    read -r corpus seeds max_len <<<"$row"
+    corpus_dir=build/fuzz/corpus/$corpus
+    seeds=build/fuzz/fuzz-seeds/$seeds
     if [[ -z $(ls -A "$seeds" 2>/dev/null) ]]; then
         echo "no seeds in $seeds"
         return 1
     fi
     [[ $FRESH_CORPUS -eq 0 ]] || rm -rf "$corpus_dir"
     mkdir -p "$corpus_dir" build/fuzz/artifacts
-    local args=("-max_total_time=$FUZZ_SECONDS" "-max_len=$max_len" -rss_limit_mb=2048
-                -malloc_limit_mb=256 -timeout=10 -print_final_stats=1
+    local words=()
+    read -r -a words <<<"$flags"
+    local args=("-max_total_time=$FUZZ_SECONDS" "-max_len=$max_len" "${words[@]}"
                 -artifact_prefix=build/fuzz/artifacts/)
     [[ -z $FUZZ_SEED ]] || args+=("-seed=$FUZZ_SEED")
-    # ASan aborts on macOS and exits 1 on Linux. Pinned to libFuzzer's own code for a defect.
-    ASAN_OPTIONS=$FUZZ_LEAKS:abort_on_error=0:exitcode=77${ASAN_OPTIONS:+:$ASAN_OPTIONS} \
+    ASAN_OPTIONS=$asan${ASAN_OPTIONS:+:$ASAN_OPTIONS} \
         "build/fuzz/fuzz/$target" "${args[@]}" "$corpus_dir" "$seeds"
     code=$?
     runs=$(sed -n 's/^stat::number_of_executed_units: *//p' "$log")
@@ -363,21 +486,19 @@ run_fuzzer() {
     return "$code"
 }
 
-step_fuzz_columns() { run_fuzzer "$1" fuzz_columns columns columns 70000; }
-step_fuzz_container() { run_fuzzer "$1" fuzz_container container container 70000; }
-step_fuzz_dictionary() { run_fuzzer "$1" fuzz_dictionary dictionary dictionary 16384; }
-step_fuzz_gorilla_timestamps() {
-    run_fuzzer "$1" fuzz_gorilla_timestamps gorilla_timestamps gorilla_timestamps 70000
-}
-step_fuzz_gorilla_xor() { run_fuzzer "$1" fuzz_gorilla_xor gorilla_xor gorilla_xor 70000; }
-step_fuzz_itch_frame() { run_fuzzer "$1" fuzz_itch_frame itch_frame frame 70000; }
-step_fuzz_itch_message() { run_fuzzer "$1" fuzz_itch_message itch_message message 256; }
-step_fuzz_itch_query() { run_fuzzer "$1" fuzz_itch_query itch_query itch_query 131072; }
-step_fuzz_itch_store() { run_fuzzer "$1" fuzz_itch_store itch_store itch_store 70000; }
-step_fuzz_pfor() { run_fuzzer "$1" fuzz_pfor pfor pfor 16384; }
-step_fuzz_run_length() { run_fuzzer "$1" fuzz_run_length run_length run_length 16384; }
-step_fuzz_stream_vbyte() { run_fuzzer "$1" fuzz_stream_vbyte stream_vbyte stream_vbyte 70000; }
-step_fuzz_stub_store() { run_fuzzer "$1" fuzz_stub_store stub_store store 70000; }
+step_fuzz_columns() { run_fuzzer "$1" fuzz_columns; }
+step_fuzz_container() { run_fuzzer "$1" fuzz_container; }
+step_fuzz_dictionary() { run_fuzzer "$1" fuzz_dictionary; }
+step_fuzz_gorilla_timestamps() { run_fuzzer "$1" fuzz_gorilla_timestamps; }
+step_fuzz_gorilla_xor() { run_fuzzer "$1" fuzz_gorilla_xor; }
+step_fuzz_itch_frame() { run_fuzzer "$1" fuzz_itch_frame; }
+step_fuzz_itch_message() { run_fuzzer "$1" fuzz_itch_message; }
+step_fuzz_itch_query() { run_fuzzer "$1" fuzz_itch_query; }
+step_fuzz_itch_store() { run_fuzzer "$1" fuzz_itch_store; }
+step_fuzz_pfor() { run_fuzzer "$1" fuzz_pfor; }
+step_fuzz_run_length() { run_fuzzer "$1" fuzz_run_length; }
+step_fuzz_stream_vbyte() { run_fuzzer "$1" fuzz_stream_vbyte; }
+step_fuzz_stub_store() { run_fuzzer "$1" fuzz_stub_store; }
 
 step_coverage() {
     scripts/coverage.sh --output build/coverage/coverage.json
@@ -411,7 +532,25 @@ run_unittests() {
 }
 
 # The guard's tests need nothing beyond the standard library, so they run here, on CI too.
-step_py_scripts() { run_unittests "$1" python3 tests/scripts/test_*.py tests/compare/test_guard.py; }
+step_py_scripts() {
+    local all=(tests/scripts/test_*.py tests/compare/test_guard.py) wanted=() file code
+    if [[ -z $PY_FILES ]]; then
+        run_unittests "$1" python3 "${all[@]}"
+        return
+    fi
+    for file in ${PY_FILES//,/ }; do
+        if ! printf '%s\n' "${all[@]}" | grep -qxF -- "$file"; then
+            echo "$file is not one of py-scripts' test files"
+            return 1
+        fi
+        wanted+=("$file")
+    done
+    [[ ${#wanted[@]} -gt 0 ]] || { echo "--py-files names no file"; return 1; }
+    run_unittests "$1" python3 "${wanted[@]}"
+    code=$?
+    NOTE="$NOTE, ONLY from $PY_FILES"
+    return "$code"
+}
 
 # test_real_systems.py starts QuestDB and is no part of a quick check.
 step_py_compare() {
@@ -423,7 +562,8 @@ step_py_compare() {
     echo "python: $venv/bin/python"
     run_unittests "$1" "$venv/bin/python" tests/compare/test_coldcache.py \
         tests/compare/test_schema.py tests/compare/test_settings.py \
-        tests/compare/test_system_worker.py tests/compare/test_tickstore.py
+        tests/compare/test_stream_guard.py tests/compare/test_system_worker.py \
+        tests/compare/test_tickstore.py
     local code=$?
     NOTE="$NOTE, fast set; test_real_systems.py not run here"
     return "$code"
@@ -449,7 +589,54 @@ run_validator() {
 
 step_check_results() { run_validator scripts/check_results.py results/bench; }
 step_check_compare() { run_validator scripts/check_compare.py results/compare; }
-step_render_check() { python3 -I scripts/render_results.py --check; }
+# Every results file against the code it was measured at: check_ties.py compares what each kind
+# of figure builds and runs between the commit the file names and this tree, and fails on any
+# difference. It exits 3 when it could compare nothing for want of git history, as in an exported
+# tree, or a shallow clone that lacks a file's commit, or when a results file is not committed as
+# it is, so what assembled it cannot be held to the commit that wrote it: no pass, so a skip.
+step_check_ties() {
+    python3 -I scripts/check_ties.py
+    local code=$?
+    NOTE=$(sed -n 's/^check_ties: \([0-9]* files: .*\)/\1/p' "$1" | tail -n 1)
+    if [[ $code -eq 3 ]]; then
+        skip_step "not judged: no history here to compare the results files' commits with,\
+ or a results file to commit first"
+        return 0
+    fi
+    return "$code"
+}
+# render_results.py exits 3 when every check passed but G-3's file could not be tied to the code
+# it judged, for want of git history: an exported tree, or a shallow clone. That is no pass.
+# --fast leaves that tie out and still compares every page with results/: any change to src/
+# breaks the tie until G-3, hours of fuzzing, runs again, so the everyday check would fail on
+# every such branch. The full run and CI's records job hold it.
+step_render_check() {
+    local scope=()
+    [[ $FAST -eq 0 ]] || scope=(--pages-only)
+    python3 -I scripts/render_results.py --check ${scope[@]+"${scope[@]}"}
+    local code=$?
+    NOTE=$(sed -n 's/^fuzz-g3-[0-9a-f]*\.json: ok, //p' "$1" | head -n 1)
+    if [[ $code -eq 3 ]]; then
+        skip_step "G-3's results file could not be tied to the code it judged: no git history"
+        return 0
+    fi
+    return "$code"
+}
+
+# Until every results file the essay reads is committed, WRITEUP.md is not rendered and the step
+# cannot judge it: render_writeup.py says how many tokens wait, and that is a skip, never a pass.
+step_writeup_check() {
+    python3 -I scripts/render_writeup.py --check
+    local code=$?
+    NOTE=$(sed -n 's/^render_writeup: \(WRITEUP.md is current.*\)/\1/p' "$1" | tail -n 1)
+    if [[ $code -eq 3 ]]; then
+        local reason
+        reason=$(sed -n 's/^render_writeup: \(not judged: .*\)/\1/p' "$1" | head -n 1)
+        skip_step "WRITEUP.md ${reason:-not judged: render_writeup.py exited 3}"
+        return 0
+    fi
+    return "$code"
+}
 
 step_actionlint() {
     local tool=${ACTIONLINT:-}
@@ -470,7 +657,7 @@ step_actionlint() {
         return 1
     fi
     # Finds shellcheck on PATH, and checks the workflow's shell with it.
-    PATH=$ROOT/.tools:$PATH "$tool" -no-color .github/workflows/ci.yml
+    PATH=$ROOT/.tools:$PATH "$tool" -no-color .github/workflows/*.yml
 }
 
 step_hygiene() { python3 -I scripts/check_hygiene.py; }
@@ -486,9 +673,22 @@ for step in $STEPS; do
     if [[ $QUICK -eq 1 ]] && quick_skips "$step"; then
         record "$step" SKIP - 0 "--quick"
     else
-        run_step "$step"
+        run_step "$step" 9>&-
     fi
 done
+
+# The selected steps that did not do what the run needs of them: exactly one result each, and that
+# a PASS, or a skip where --no-skips is off. A step whose result went missing counts as failed.
+unmet_steps() {
+    local step status
+    for step in $STEPS; do
+        status=$(status_of "$step")
+        if [[ $status != PASS && ( $status != SKIP || $NO_SKIPS -eq 1 ) ]]; then
+            printf '%s\n' "$step"
+        fi
+    done
+}
+UNMET=$(unmet_steps)
 
 count() {
     awk -F'\t' -v status="$1" '$2 == status { n++ } END { print n + 0 }' "$SUMMARY"
@@ -505,6 +705,16 @@ count() {
     echo "pass $(count PASS), fail $(count FAIL), blocked $(count BLOCKED), skipped $(count SKIP)" \
          "(a skip is not a pass), wall time $((SECONDS - BEGIN))s"
     echo "logs: $LOG_DIR"
+    if [[ $FAST -eq 1 ]]; then
+        echo
+        for step in $UNMET; do
+            case $(status_of "$step") in
+                BLOCKED) echo "FAILED: $step, $(needs "$step") did not pass" ;;
+                *) echo "FAILED: $step, see $LOG_DIR/$step.log" ;;
+            esac
+        done
+        [[ -n $UNMET ]] || echo "FAST CHECK PASSED"
+    fi
 } | tee "$LOG_DIR/summary.txt"
 
-[[ $(count FAIL) -eq 0 && $(count BLOCKED) -eq 0 ]]
+[[ -z $UNMET ]]

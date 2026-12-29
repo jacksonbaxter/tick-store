@@ -4,8 +4,12 @@ Its natural input is ITCH, so a write is tools/tick_roundtrip ingest on the slic
 from here like every other system's write, and that time holds the ITCH parsing the other systems
 never do, since they load the columns tools/tick_export already parsed. Nothing subtracts it.
 
-Queries go to one tools/tick_query worker per store, started in open(), so the store is opened
-before any clock, as every other system's client is. Each query is one request line with "ack",
+Queries go to one tools/tick_query worker per store, started in open(). Its open maps the store,
+reads and checks the footer, builds the segment directory and parses the symbols, and its ready
+line reports how long that took. A cold figure is a fresh process's open plus the query: the
+open the ready line reports is added to the query's round trip, and both parts are kept. Warm
+figures are the round trip alone, the open's time recorded once per worker. Each query is one
+request line with "ack",
 timed from here as a round trip: the clock stops on the line the worker sends once the answer is
 in its memory, and the digest it then makes, and its full answer line, fall outside the clock, as
 the other systems' digests do in Python. The worker's own engine time is recorded beside it.
@@ -87,6 +91,29 @@ COLUMN_CODECS = {
 
 class ToolFailure(Exception):
     """A tick-store tool exited non-zero or gave an answer that is not one."""
+
+
+MEMORY_FIELDS = ("MemAvailable", "MemFree", "Cached")
+
+
+def _gigabytes(value):
+    return "not available on this host" if value is None else f"{value / 1e9:.2f} GB"
+
+
+def not_resident_message(source, record, memory, holders):
+    """Why the write cannot start: the source's pages resident against those wanted, after
+    which warms, the memory there was, and what else holds the page cache."""
+    steps = f"{record['warms']} read{'s' if record['warms'] > 1 else ''} through"
+    if "evicted_before_second_warm" in record:
+        evicted = record["evicted_before_second_warm"]
+        steps += (f" ({record['first_warm_resident_pages']} pages after the first; then the "
+                  f"day's export evicted, {evicted['pages']} pages, "
+                  f"{evicted['resident_after']} left)")
+    held = "; ".join(f"{path} {pages} pages" for path, pages in holders) or "nothing found"
+    return (f"the source is not resident before the write: {record['resident_pages']} of "
+            f"{record['pages']} pages of {source} resident after {steps}. Memory: "
+            + ", ".join(f"{field} {_gigabytes(value)}" for field, value in memory.items())
+            + f". Other files holding the page cache, under the data and work folders: {held}")
 
 
 def allowed_codecs(column):
@@ -222,6 +249,7 @@ class TickStoreSystem(System):
         self.export_dir = None
         self.layout_report = None
         self.codecs_found = None
+        self.input_ready = None
         self.segment_records = self.tuning["segment_records"]
 
     @property
@@ -245,8 +273,9 @@ class TickStoreSystem(System):
                 "hot_columns": HOT_COLUMNS,
                 "codecs": "each column's codec as docs/store.md lists it, zstd where the "
                           "writer finds it smaller",
-                "query_worker": f"tools/tick_query, one process per store, opened before the "
-                                f"clock, path {QUERY_PATH}, block CRCs checked",
+                "query_worker": f"tools/tick_query, one process per store, path {QUERY_PATH}, "
+                                "block CRCs checked; a cold figure adds the open its ready line "
+                                "reports to the query's round trip",
                 "kernel_level": self.kernel_level, "TICK_STORE_SIMD": self.kernel_level,
                 "threads": "one: the writer and the query worker each run on one thread"}
 
@@ -261,8 +290,8 @@ class TickStoreSystem(System):
         return command
 
     def _run_ingest(self, command):
-        run = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                             check=False)
+        # On macOS the tool's device reads are read before it is reaped: see coldcache.
+        run = coldcache.run_counting_reads(command, stdin=subprocess.DEVNULL)
         if run.returncode != 0:
             raise ToolFailure(f"tick_roundtrip ingest exited {run.returncode}: "
                               f"{run.stderr.strip()[:300]}")
@@ -273,9 +302,16 @@ class TickStoreSystem(System):
             raise ToolFailure("tick-store ingests the ITCH slice, and the run gave none")
         return Path(self.context.source)
 
+    # A cold figure adds the open tick_query reports on its ready line to the query: review F-1.
+    open_inside_cold_clock = True
+
     def open(self):
         if self.store_path.exists():
             self._start_worker()
+
+    def reported_open_seconds(self):
+        """tick_query's own time for ItchStoreReader::open, from its ready line."""
+        return None if self.ready is None else self.ready["open_ns"] / 1e9
 
     def query_processes(self):
         return {"tick_query": self.worker.pid} if self.worker is not None else {}
@@ -288,11 +324,66 @@ class TickStoreSystem(System):
         and no table is built."""
         return self.ingest(columns, None)
 
+    def input_paths(self, columns):
+        return [self._source()]
+
+    def ready_input(self, columns):
+        """The write's precondition, before its clock: see `warm_source`."""
+        self.input_ready = self.warm_source(self._source(), columns)
+        return self.input_ready
+
+    @classmethod
+    def write_times(cls, full_day):
+        source = "the day's ITCH file" if full_day else "the ITCH slice"
+        return {"seconds": f"tools/tick_roundtrip ingest as a process, from its start to its "
+                           f"exit: mapping {source}, which is resident before the clock, "
+                           "parsing it, coding and writing the store, its commit and, under "
+                           "class B, its flushes",
+                "engine_only_seconds": "the total less python_seconds, the process's start and "
+                                       "exit: tick_roundtrip's own wall time"}
+
+    def warm_source(self, source, columns):
+        """The write's precondition, before its clock: the source wholly resident, read through
+        by tick_coldcache warm. Returns the record kept with the write. The worker calls it,
+        through `ready_input`, before it reads the source's residency and starts the device's
+        counter, so neither the warm nor its reads are in the write's figures.
+
+        On a day, a short first warm gets one more: the day's export, which tick-store's write
+        never reads and which the oracle and the ground truth have just read, is evicted, proven
+        at 0 resident, and the source is read through again. On debian at ca96b36 reclaim kept
+        about 5.1 GB of the export's pages and dropped the source's own, so one read left 1.71 M
+        to 1.73 M of its 2.01 M pages resident, and a second read added 16 K: see "The full
+        day's source precondition" in docs/NOTES.md. The read-back's eviction of the inputs
+        comes after the write anyway. A source still short stops the run, saying what stopped
+        it. Nothing here is inside the write's clock."""
+        layout = self.context.layout
+        warmed = coldcache.warm(layout, [source])
+        record = {"pages": warmed["pages"], "resident_pages": warmed["resident_pages"],
+                  "warms": 1}
+        if warmed["resident_pages"] == warmed["pages"]:
+            return record
+        record["first_warm_resident_pages"] = warmed["resident_pages"]
+        if self.context.full_day:
+            evicted = coldcache.evict(layout, [columns.directory])
+            warmed = coldcache.warm(layout, [source])
+            record.update({"resident_pages": warmed["resident_pages"], "warms": 2,
+                           "evicted_before_second_warm": {
+                               "what": "the day's export, which this write does not read",
+                               "pages": evicted["pages"],
+                               "resident_after": evicted["resident_pages"],
+                               "passes": evicted["passes"], "method": evicted["method"]}})
+            if warmed["resident_pages"] == warmed["pages"]:
+                return record
+        raise ToolFailure(not_resident_message(
+            source, record, {field: coldcache.meminfo_bytes(field) for field in MEMORY_FIELDS},
+            coldcache.cache_holders(layout, [layout.data, layout.work], leave_out=[source])))
+
     def ingest(self, columns, table):
         source = self._source()
-        warmed = coldcache.warm(self.context.layout, [source])
-        if warmed["resident_pages"] != warmed["pages"]:
-            raise ToolFailure("the source is not resident before the write")
+        warmed = self.input_ready
+        if warmed is None:
+            raise ToolFailure("the source was not made resident before the write: ready_input "
+                              "comes first")
         self.expected_records = columns.records
         command = self.ingest_command(source, self.store_path, self.mode)
         started = time.perf_counter()
@@ -308,8 +399,7 @@ class TickStoreSystem(System):
                                "the source, parsing ITCH, coding and writing the store, and its "
                                "commit",
                 "input": FULL_DAY_INPUT_STATEMENT if self.context.full_day else INPUT_STATEMENT,
-                "input_resident": {"pages": warmed["pages"],
-                                   "resident_pages": warmed["resident_pages"]},
+                "input_resident": warmed,
                 "records": report["records"], "stored_file_bytes": report["stored_file_bytes"],
                 "tool_peak_rss_bytes": report["peak_rss_bytes"], "flushes": report["flushes"],
                 "clock_stops": "when tick_roundtrip exits, after the rename that publishes the "

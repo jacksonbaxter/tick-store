@@ -1,0 +1,13 @@
+diff --git a/scripts/render_writeup.py b/scripts/render_writeup.py
+--- a/scripts/render_writeup.py
++++ b/scripts/render_writeup.py
+@@ -1323,8 +1323,7 @@
+         f"; met on {render_results.and_list(beaten)} "
+     after = f", and on {render_results.and_list(unbeaten)}" \
+         if word != "met" and beaten and unbeaten else ""
+-    return word + "".join(f"{setup}{mark}{after}" if mark.startswith(render_results.SHORT_SETUP)
+-                          else f"; {mark}" for mark in shown)
++    return word
+ 
+ 
+ def check_marks(resolver, values):

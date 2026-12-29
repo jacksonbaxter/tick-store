@@ -619,7 +619,7 @@ Benchmark sources exist, `benchmark_column.cpp`, `benchmark_memory_segment.cpp`,
 
 Base: https://github.com/questdb/questdb/blob/8ea2a41fe8a1ccbdef29c475cb014327942ce7b1 . `N` = `core/src/main/c/share`, `J` = `core/src/main/java/io/questdb/cairo`.
 
-This repo contains its own CLAUDE.md and `.claude` folder. They were not followed or read for instructions.
+This repo contains its own instruction files for coding tools. They were not followed or read for instructions.
 
 ### Decoding untrusted input
 
